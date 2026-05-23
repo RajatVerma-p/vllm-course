@@ -1,0 +1,310 @@
+<section class="module" id="module-4" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+    <header class="module-header animate-in">
+      <span class="module-number">04</span>
+      <h1 class="module-title">The Execution Engine — From Schedule to GPU</h1>
+      <p class="module-subtitle">How vLLM turns a scheduler output into new tokens across multiple GPUs</p>
+    </header>
+
+    <div class="module-body">
+
+      <!-- Screen 1: What interviewers ask + Execution path step cards -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">What Interviewers Ask About This</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🎯</div>
+          <div class="callout-content">
+            <strong class="callout-title">Systems Design Interview Territory</strong>
+            <p>This module covers the &ldquo;how does it actually run&rdquo; layer — the questions that separate engineers who know vLLM from engineers who understand it.</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">Q1</code>
+            <span class="badge-desc">Walk me through what happens from the moment the scheduler produces output to when new tokens are generated.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q2</code>
+            <span class="badge-desc">How does vLLM support multiple GPUs? What is <span class="term" data-definition="A parallelism strategy that splits each transformer layer across N GPUs. Each GPU holds 1/N of every weight matrix and communicates partial results via AllReduce after each layer.">tensor parallelism</span>?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q3</code>
+            <span class="badge-desc">What are <span class="term" data-definition="A CUDA feature that records a sequence of GPU kernel calls into a graph. Replaying the graph avoids Python and driver overhead on subsequent runs with the same batch shape.">CUDA graphs</span> and why does vLLM use them?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q4</code>
+            <span class="badge-desc">What is the difference between tensor parallelism and <span class="term" data-definition="A parallelism strategy that assigns contiguous groups of transformer layers to different GPUs, like an assembly line. GPU 1 runs layers 1-8, GPU 2 runs layers 9-16, etc.">pipeline parallelism</span>?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q5</code>
+            <span class="badge-desc">How does vLLM handle distributed execution — <span class="term" data-definition="A distributed computing framework that uses actors to coordinate work across processes and machines. vLLM supports Ray as one option for multi-node execution.">Ray</span> vs multiprocessing?</span>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">The Execution Path: 6 Steps from Schedule to Token</h2>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body"><strong>SchedulerOutput produced</strong><p>The scheduler decides which requests run, how many tokens each gets, and which KV blocks to use. This is the handoff point.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body"><strong><span class="term" data-definition="The component responsible for distributing work to Worker processes. Supports multiprocessing (single-node) and Ray (multi-node). Sends scheduler output to workers and collects model output.">Executor</span> distributes to Workers</strong><p>The executor sends the scheduler output to one or more <span class="term" data-definition="A process that owns one GPU (or GPU group in pipeline parallelism). Each worker runs a GPUModelRunner instance and handles one slice of the model.">Worker</span> processes — one per GPU or GPU group.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body"><strong>Worker calls GPUModelRunner.execute_model()</strong><p>Each worker receives the scheduler output and begins preparing the actual GPU computation.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">4</div>
+            <div class="step-body"><strong>Input tensors built, <span class="term" data-definition="Running the transformer model in the forward direction — computing attention, MLP layers, and normalization — to produce output logits from input token IDs. This is the core GPU computation.">forward pass</span> runs</strong><p>The model runner builds tight input tensors and executes the transformer. All scheduled tokens process in one GPU kernel sequence.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">5</div>
+            <div class="step-body"><strong><span class="term" data-definition="Raw unnormalized scores output by the final transformer layer — one value per vocabulary token. The sampling step converts these into a probability distribution and picks the next token.">Logits</span> → <span class="term" data-definition="The process of selecting the next token from the logit distribution. Strategies include greedy (argmax), top-k, top-p (nucleus), and temperature scaling.">sampling</span> → new token IDs</strong><p>The sampler applies the configured sampling strategy and produces the next token for every decode request in the batch.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">6</div>
+            <div class="step-body"><strong>scheduler.update_from_output() advances state</strong><p>The scheduler records which tokens were produced, advances each request&apos;s position, frees completed requests, and prepares for the next iteration.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 2: step() Code Translation + Flow Animation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">EngineCore.step() — The Entire Loop in 15 Lines</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">Key Insight: Schedule and Execute Overlap</strong>
+            <p>The <code>non_block=True</code> flag means <code>execute_model</code> returns a Future immediately — letting grammar processing run on the CPU while the GPU works. This is async scheduling in practice.</p>
+          </div>
+        </div>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code><span class="code-line"><span class="kw">def</span> <span class="fn">step</span>(<span class="kw">self</span>) <span class="op">-&gt;</span> <span class="kw">tuple</span>[<span class="kw">dict</span>[<span class="kw">int</span>, EngineCoreOutputs], <span class="kw">bool</span>]:</span>
+<span class="code-line">    <span class="str">"""Schedule, execute, and make output."""</span></span>
+<span class="code-line">    <span class="kw">if not</span> <span class="kw">self</span>.scheduler.has_requests():</span>
+<span class="code-line">        <span class="kw">return</span> {}, <span class="kw">False</span></span>
+<span class="code-line">    scheduler_output <span class="op">=</span> <span class="kw">self</span>.scheduler.schedule()</span>
+<span class="code-line">    future <span class="op">=</span> <span class="kw">self</span>.model_executor.execute_model(scheduler_output, non_block<span class="op">=</span><span class="kw">True</span>)</span>
+<span class="code-line">    grammar_output <span class="op">=</span> <span class="kw">self</span>.scheduler.get_grammar_bitmask(scheduler_output)</span>
+<span class="code-line">    <span class="kw">with</span> (</span>
+<span class="code-line">        <span class="kw">self</span>.log_error_detail(scheduler_output),</span>
+<span class="code-line">        <span class="kw">self</span>.log_iteration_details(scheduler_output),</span>
+<span class="code-line">    ):</span>
+<span class="code-line">        model_output <span class="op">=</span> future.result()</span>
+<span class="code-line">        <span class="kw">if</span> model_output <span class="kw">is None</span>:</span>
+<span class="code-line">            model_output <span class="op">=</span> <span class="kw">self</span>.model_executor.sample_tokens(grammar_output)</span>
+<span class="code-line">    <span class="kw">self</span>._process_aborts_queue()</span>
+<span class="code-line">    engine_core_outputs <span class="op">=</span> <span class="kw">self</span>.scheduler.update_from_output(</span>
+<span class="code-line">        scheduler_output, model_output</span>
+<span class="code-line">    )</span>
+<span class="code-line">    <span class="kw">return</span> engine_core_outputs, scheduler_output.total_num_scheduled_tokens <span class="op">&gt;</span> <span class="num">0</span></span></code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>Early exit:</strong> if nothing is queued, return empty immediately. No GPU work triggered.</p>
+              <p class="tl"><strong>Non-blocking execute</strong> (<code>non_block=True</code>): the GPU starts working and we get a Future back. CPU immediately continues to compute grammar bitmasks while the GPU runs the model in parallel.</p>
+              <p class="tl"><strong>future.result()</strong> blocks until the GPU finishes. If it returns None, the model used async sampling — call <code>sample_tokens()</code> separately to get the token IDs.</p>
+              <p class="tl"><strong>update_from_output</strong> closes the loop: advances each request, frees finished ones, prepares state for the next step().</p>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">Execution Flow: CPU and GPU in Parallel</h3>
+
+        <div class="flow-animation" data-steps='[{"highlight":"flow4-actor-1","label":"EngineCore.step() is called. Scheduler produces SchedulerOutput."},{"highlight":"flow4-actor-2","label":"Executor dispatches work to Worker processes (non-blocking). A Future is returned immediately.","packet":true,"from":"flow4-actor-1","to":"flow4-actor-2"},{"highlight":"flow4-actor-3","label":"Worker calls GPUModelRunner.execute_model(). GPU starts forward pass.","packet":true,"from":"flow4-actor-2","to":"flow4-actor-3"},{"highlight":"flow4-actor-1","label":"While GPU runs, CPU computes grammar bitmasks for structured output constraints."},{"highlight":"flow4-actor-4","label":"GPUModelRunner returns logits. Sampler selects next tokens.","packet":true,"from":"flow4-actor-3","to":"flow4-actor-4"},{"highlight":"flow4-actor-1","label":"future.result() unblocks. Scheduler.update_from_output() advances all request states.","packet":true,"from":"flow4-actor-4","to":"flow4-actor-1"}]'>
+          <div class="flow-actors">
+            <div class="flow-actor" id="flow4-actor-1"><div class="flow-actor-icon">🧠</div><span>EngineCore (CPU)</span></div>
+            <div class="flow-actor" id="flow4-actor-2"><div class="flow-actor-icon">📡</div><span>Executor</span></div>
+            <div class="flow-actor" id="flow4-actor-3"><div class="flow-actor-icon">🖥️</div><span>GPUModelRunner</span></div>
+            <div class="flow-actor" id="flow4-actor-4"><div class="flow-actor-icon">🎲</div><span>Sampler</span></div>
+          </div>
+          <div class="flow-packet" id="flow-packet-4"></div>
+          <div class="flow-step-label" id="flow-label-4">Click "Next Step" to begin</div>
+          <div class="flow-controls">
+            <button class="btn flow-next-btn">Next Step</button>
+            <button class="btn flow-reset-btn">Restart</button>
+            <span class="flow-progress"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: Parallelism types + TP/PP code translation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">One GPU vs. Many GPUs — Parallelism Strategies</h2>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-2)">
+            <div class="pattern-icon" style="background: var(--color-actor-2)">⚡</div>
+            <h4 class="pattern-title">Tensor Parallelism (TP)</h4>
+            <p class="pattern-desc">Split each layer&apos;s weight matrix across N GPUs. Every GPU holds 1/N of the weights and computes 1/N of every activation. Requires AllReduce communication after every layer — fast NVLink is essential.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🏭</div>
+            <h4 class="pattern-title">Pipeline Parallelism (PP)</h4>
+            <p class="pattern-desc">Assign contiguous layer groups to different GPUs like an assembly line. GPU 1 runs layers 1-8, GPU 2 runs layers 9-16. Minimal communication — just pass activations between stages — but adds inter-stage latency.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-5)">
+            <div class="pattern-icon" style="background: var(--color-actor-5)">📋</div>
+            <h4 class="pattern-title">Data Parallelism (DP)</h4>
+            <p class="pattern-desc">Run multiple complete model replicas, each serving different requests. Used for very high traffic where you have more requests than one model instance can handle. No model splitting required.</p>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">How vLLM Maps Ranks to GPUs</h3>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code><span class="code-line">    tp_size <span class="op">=</span> <span class="kw">self</span>.parallel_config.tensor_parallel_size</span>
+<span class="code-line">    pp_size <span class="op">=</span> <span class="kw">self</span>.parallel_config.pipeline_parallel_size</span>
+<span class="code-line">    <span class="comment"># Only returns ModelRunnerOutput from TP rank=0 and PP rank=-1</span></span>
+<span class="code-line">    <span class="comment"># (the first TP worker of the last PP stage).</span></span>
+<span class="code-line">    <span class="comment"># Assuming TP=8, PP=4, then the world_size=32</span></span>
+<span class="code-line">    <span class="comment"># 0-7, PP rank 0</span></span>
+<span class="code-line">    <span class="comment"># 8-15, PP rank 1</span></span>
+<span class="code-line">    <span class="comment"># 16-23, PP rank 2</span></span>
+<span class="code-line">    <span class="comment"># 24-31, PP rank 3</span></span>
+<span class="code-line">    <span class="comment"># so world_size - tp_size = 32 - 8 = 24 should be PP rank = -1 (i.e. 3)</span></span></code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong><span class="term" data-definition="The total number of GPU processes participating in a distributed job. world_size = tensor_parallel_size * pipeline_parallel_size.">world_size</span> = TP × PP.</strong> With TP=8 and PP=4, you have 32 GPU workers. Workers 0–7 form pipeline stage 0, workers 8–15 form stage 1, and so on.</p>
+              <p class="tl"><strong>Only ONE worker outputs tokens:</strong> the first TP rank in the last PP stage (world rank 24 in this example). All others compute and pass activations along the pipeline.</p>
+              <p class="tl"><strong>Interview insight:</strong> TP needs fast intra-node links (NVLink); PP works across nodes with slower inter-connect because it communicates far less frequently.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 4: CUDA Graphs -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">CUDA Graphs — Pre-Recording the GPU Program</h2>
+
+        <div class="callout callout-warning animate-in">
+          <div class="callout-icon">⚠️</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Problem: Kernel Launch Overhead</strong>
+            <p>Every GPU kernel call has CPU-side overhead from Python and the CUDA driver. For small decode batches (1–8 requests), this overhead can dominate total step time.</p>
+          </div>
+        </div>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body"><strong>Warmup / Capture Phase</strong><p>On startup, vLLM runs each supported batch size once. CUDA records every kernel launch — the exact sequence, parameters, and memory addresses — into a graph object.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body"><strong>Production Phase — Replay</strong><p>On subsequent runs with the same batch size, vLLM calls <code>cudaGraphLaunch()</code> instead of re-issuing each kernel individually. Near-zero CPU overhead.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body"><strong>Why Fixed Batch Sizes?</strong><p>CUDA graphs require static shapes — the recorded kernel calls are wired to specific tensor dimensions. vLLM pads batches to the nearest captured size (e.g., 1, 2, 4, 8, 16...) to stay within the graph library.</p></div>
+          </div>
+        </div>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">Interview Answer Frame</strong>
+            <p>CUDA graphs are why vLLM&apos;s decode throughput is dramatically better than naive PyTorch on small batches. This is a common follow-up question after explaining continuous batching — the interviewer is checking whether you understand the full stack.</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">cudaGraphCapture</code>
+            <span class="badge-desc">Records a sequence of kernel calls during a warmup run. Stores the full GPU program as a replayable object.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">cudaGraphLaunch</code>
+            <span class="badge-desc">Replays the captured graph with near-zero CPU overhead. Only valid for the exact batch shape it was captured with.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Padding</code>
+            <span class="badge-desc">vLLM pads the actual batch size up to the nearest captured size. The extra "fake" requests are masked out — no wasted compute.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Eager mode</code>
+            <span class="badge-desc">For batch sizes not covered by any captured graph, vLLM falls back to regular (eager) kernel launches. Slower but always correct.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 5: Quiz -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Interview Prep Quiz</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">📋</div>
+          <div class="callout-content">
+            <strong class="callout-title">Simulate the Interview</strong>
+            <p>These questions test whether you understand the execution engine end-to-end — not just what the components are called, but why they work the way they do.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module4">
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct. The exact order is: scheduler.schedule() → executor.execute_model() (non-blocking) → grammar bitmask on CPU → future.result() blocks → sample_tokens if needed → scheduler.update_from_output(). This loop repeats every iteration." data-explanation-wrong="Look at the step() method again. The scheduler runs first, then execute_model, then update_from_output. Pay attention to what non_block=True implies for ordering.">
+            <h3 class="quiz-question">In EngineCore.step(), which operation happens FIRST?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>execute_model() — the GPU runs before the scheduler decides anything.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>scheduler.schedule() — the scheduler decides which requests run, then execute_model() is called with that output.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>update_from_output() — state is advanced before execution begins.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>sample_tokens() — sampling must happen before the forward pass.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Exactly right. Tensor parallelism splits each layer across GPUs and requires AllReduce after every layer — so fast intra-node NVLink is critical. Pipeline parallelism splits layers across GPUs but only communicates once per stage boundary, making it viable across slower inter-node links." data-explanation-wrong="Think about communication frequency. TP communicates after EVERY layer. PP communicates once per pipeline stage boundary. Which requires faster interconnect?">
+            <h3 class="quiz-question">You are deploying a 70B model across 8 A100s connected by NVLink within a single node. Which parallelism strategy is most appropriate?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Pipeline parallelism — split layers across 8 GPUs to minimize memory per GPU.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Data parallelism — run 8 model replicas serving different users.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Tensor parallelism — NVLink provides the fast intra-node bandwidth that TP requires for AllReduce after every layer.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>No parallelism — 70B fits on a single A100 with quantization.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-a" data-explanation-right="Correct. CUDA graphs eliminate per-kernel CPU launch overhead by pre-recording the GPU program. This matters most for small decode batches where individual kernel launch cost is comparable to actual compute time." data-explanation-wrong="CUDA graphs do not change model architecture, batch size limits, or memory allocation. They purely address the CPU-side overhead of issuing many GPU kernel calls.">
+            <h3 class="quiz-question">What specific problem do CUDA graphs solve in vLLM&apos;s execution path?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>CPU overhead from issuing many individual GPU kernel calls — especially significant for small decode batches.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>GPU memory fragmentation caused by variable-length KV cache allocations.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Slow inter-GPU communication in tensor parallel inference.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>High latency from Python&apos;s GIL blocking the scheduler thread.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-d" data-explanation-right="Yes. With TP=8 and PP=4, world_size=32. Workers are grouped 0-7 (PP stage 0), 8-15 (PP stage 1), 16-23 (PP stage 2), 24-31 (PP stage 3). Only rank 24 (first TP rank of the last PP stage, i.e., world_size - tp_size) outputs the final tokens." data-explanation-wrong="Review the rank math: world_size = TP * PP = 32. The last pipeline stage starts at world_size - tp_size = 24. Only rank 0 within that stage (world rank 24) returns the ModelRunnerOutput.">
+            <h3 class="quiz-question">With TP=8 and PP=4 (world_size=32), which GPU rank returns the final ModelRunnerOutput (the new token IDs)?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Rank 0 — the master rank always collects all outputs.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Rank 31 — the last rank in world_size order.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>All 32 ranks return output simultaneously.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Rank 24 — the first TP rank of the last PP stage (world_size - tp_size = 32 - 8 = 24).</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module4')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module4')">Try Again</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</section>

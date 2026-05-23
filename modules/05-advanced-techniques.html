@@ -1,0 +1,372 @@
+<section class="module" id="module-5" style="background: var(--color-bg)">
+  <div class="module-content">
+    <header class="module-header animate-in">
+      <span class="module-number">05</span>
+      <h1 class="module-title">Advanced Techniques — Speculative Decoding, LoRA, Quantization</h1>
+      <p class="module-subtitle">The features that separate junior from senior ML systems engineers</p>
+    </header>
+
+    <div class="module-body">
+
+      <!-- Screen 1: What Interviewers Ask + Speculative Decoding overview -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">What Interviewers Ask About This</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🎯</div>
+          <div class="callout-content">
+            <strong class="callout-title">Engineering Depth Territory</strong>
+            <p>These questions test whether you know <em>when and why</em> to reach for advanced tools — not just that they exist. Any ML Systems or LLM Infrastructure role will probe here.</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">Q1</code>
+            <span class="badge-desc">What is <span class="term" data-definition="A latency-reduction technique where a small fast draft model predicts multiple tokens, and the large target model verifies them all in one forward pass. Output quality is identical to greedy decoding.">speculative decoding</span>? How does it achieve speedup without changing model outputs?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q2</code>
+            <span class="badge-desc">What is the <span class="term" data-definition="A smaller, faster model used in speculative decoding to propose candidate tokens. The draft model runs cheaply; the target model verifies its proposals in one pass.">draft model</span> and what options does vLLM support?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q3</code>
+            <span class="badge-desc">What is <span class="term" data-definition="Low-Rank Adaptation: a fine-tuning technique that adds small adapter matrices A and B to frozen base model weights. Enables hundreds of fine-tunes to share one base model.">LoRA</span> and how does vLLM serve multiple LoRA adapters simultaneously?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q4</code>
+            <span class="badge-desc">What <span class="term" data-definition="Reducing the numeric precision of model weights (e.g., from float16 to 4-bit integers) to shrink memory usage. Small quality loss in exchange for 2-4x memory reduction.">quantization</span> formats does vLLM support and when do you pick each?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q5</code>
+            <span class="badge-desc">How would you serve a 70B model on a single A100 with limited GPU RAM?</span>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">Speculative Decoding — Draft Fast, Verify Accurately</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Core Insight</strong>
+            <p>Decode is slow: one token per big-model forward pass. What if a tiny model predicts the next 5 tokens cheaply, and the big model verifies all 5 simultaneously? You get up to 5x throughput with identical output quality.</p>
+          </div>
+        </div>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body"><strong>Draft model generates K candidate tokens</strong><p>A small fast model (e.g., EAGLE or Llama-3.2-1B) proposes K tokens quickly. This is cheap — the draft model is 10-50x smaller than the target.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body"><strong>Target model verifies all K tokens in ONE forward pass</strong><p>The big model processes the original context plus all K draft tokens together. Because attention is parallel, verifying K tokens costs barely more than verifying 1.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body"><strong>Accept or reject each token left-to-right</strong><p>If token N matches what the target would have produced, accept it. If wrong, reject token N and everything after it — guaranteeing identical output to the target model alone.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">4</div>
+            <div class="step-body"><strong>Advance by more than 1 token per big-model step</strong><p>If 4 of 5 draft tokens are accepted on average (80% <span class="term" data-definition="The fraction of draft-proposed tokens that the target model would have selected. Higher acceptance rate = more tokens per step = more speedup. Below ~50% acceptance, speculative decoding can hurt latency.">acceptance rate</span>), throughput is ~4x with zero quality change.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 2: Draft Model Methods + SpecDecodingStats translation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Draft Model Methods in vLLM</h2>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-2)">
+            <div class="pattern-icon" style="background: var(--color-actor-2)">🦅</div>
+            <h4 class="pattern-title">EAGLE</h4>
+            <p class="pattern-desc">Learns a small model that drafts using the target model&apos;s own hidden states. Most powerful method — high acceptance rates because the drafter has access to the target&apos;s internal representations.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🔁</div>
+            <h4 class="pattern-title">n-gram</h4>
+            <p class="pattern-desc">Detects repetition patterns in the prompt to predict likely continuations. No extra model needed — zero additional GPU memory. Ideal for RAG workloads where context chunks repeat frequently.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-3)">
+            <div class="pattern-icon" style="background: var(--color-actor-3)">⚡</div>
+            <h4 class="pattern-title">DFlash</h4>
+            <p class="pattern-desc">Speculative attention using Flash Attention tricks — defers attention computation for unaccepted draft tokens, reducing wasted compute when the acceptance rate is moderate.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-5)">
+            <div class="pattern-icon" style="background: var(--color-actor-5)">🤖</div>
+            <h4 class="pattern-title">Draft Model (External)</h4>
+            <p class="pattern-desc">Use any smaller compatible model as the drafter. Example: Llama-3.2-1B drafts for Llama-3.1-70B. Requires a separately loaded model but works with any architecture.</p>
+          </div>
+        </div>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">Common Interview Follow-Up</strong>
+            <p>For RAG workloads where context chunks are reused across requests, n-gram speculation is a free 1.5–2x speedup with zero extra model weight. No GPU memory cost — just a pattern-matching heuristic.</p>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">SpecDecodingStats — What the Metrics Mean</h3>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code><span class="code-line"><span class="kw">@dataclass</span></span>
+<span class="code-line"><span class="kw">class</span> <span class="fn">SpecDecodingStats</span>:</span>
+<span class="code-line">    <span class="str">"""Per-step iteration decoding stats from scheduler."""</span></span>
+<span class="code-line">    <span class="prop">num_spec_tokens</span>: <span class="fn">int</span>            <span class="comment"># K — how many tokens drafted</span></span>
+<span class="code-line">    <span class="prop">num_drafts</span>: <span class="fn">int</span> = <span class="num">0</span>             <span class="comment"># times draft model ran</span></span>
+<span class="code-line">    <span class="prop">num_draft_tokens</span>: <span class="fn">int</span> = <span class="num">0</span>      <span class="comment"># total tokens proposed</span></span>
+<span class="code-line">    <span class="prop">num_accepted_tokens</span>: <span class="fn">int</span> = <span class="num">0</span>   <span class="comment"># tokens the target kept</span></span>
+<span class="code-line">    <span class="prop">num_accepted_tokens_per_pos</span>:</span>
+<span class="code-line">        <span class="fn">list</span>[<span class="fn">int</span>] = <span class="fn">field</span>(</span>
+<span class="code-line">            default_factory=<span class="fn">list</span>)   <span class="comment"># per-position accept counts</span></span>
+<span class="code-line"></span>
+<span class="code-line">    <span class="kw">def</span> <span class="fn">observe_draft</span>(<span class="kw">self</span>,</span>
+<span class="code-line">            <span class="prop">num_draft_tokens</span>: <span class="fn">int</span>,</span>
+<span class="code-line">            <span class="prop">num_accepted_tokens</span>: <span class="fn">int</span>):</span>
+<span class="code-line">        <span class="kw">self</span>.<span class="prop">num_drafts</span> += <span class="num">1</span></span></code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>num_spec_tokens (K):</strong> how many tokens the draft model proposes each step. Typically 4–8. Larger K = more potential speedup, but also more wasted compute if the acceptance rate drops.</p>
+              <p class="tl"><strong>acceptance rate = num_accepted_tokens / num_draft_tokens.</strong> This is the key performance signal. Target &gt;60% for positive speedup. Below ~50%, spec decoding hurts latency.</p>
+              <p class="tl"><strong>num_accepted_tokens_per_pos:</strong> tells you <em>which draft positions</em> are accepted most. If position 0 is always accepted but position 4 rarely is, you should reduce K.</p>
+              <p class="tl"><strong>observe_draft() is called once per scheduler iteration</strong> — the scheduler aggregates these stats across all requests and returns them in EngineCoreOutputs for monitoring.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: LoRA Serving -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">LoRA — Serving 100 Fine-Tunes as One Model</h2>
+
+        <div class="callout callout-warning animate-in">
+          <div class="callout-icon">⚠️</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Business Problem</strong>
+            <p>You have 100 enterprise customers, each with a fine-tuned version of Llama-3.1-8B. Naive approach: 100 separate GPU servers. With LoRA serving: 1 GPU server handles all 100.</p>
+          </div>
+        </div>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-2)">
+            <div class="pattern-icon" style="background: var(--color-actor-2)">🧊</div>
+            <h4 class="pattern-title">Base Model (Frozen)</h4>
+            <p class="pattern-desc">The original model weights never change. Loaded once into GPU memory. All customers share the same base — only their small adapter matrices differ.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🔌</div>
+            <h4 class="pattern-title">LoRA <span class="term" data-definition="Small learned matrices (A and B) added to specific transformer layers. A has shape [r, d_in], B has shape [d_out, r], where r (rank) is much smaller than d_in. Total adapter size is tiny vs. the full model.">Adapter</span> (Hot-Swappable)</h4>
+            <p class="pattern-desc">Two small matrices A and B per adapted layer. Loaded on-demand per request. The <span class="term" data-definition="The low-rank dimension r in LoRA. Smaller rank = smaller adapter = less memory but less expressive fine-tuning. Typically r=8 to r=64.">rank</span> r is typically 8–64 vs. thousands for full weights.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-5)">
+            <div class="pattern-icon" style="background: var(--color-actor-5)">⚡</div>
+            <h4 class="pattern-title">Per-Request Routing</h4>
+            <p class="pattern-desc">Each request specifies which adapter to use via <code>lora_request</code>. vLLM batches requests from <em>different</em> adapters together — the base model runs once, adapters are applied per-token.</p>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">AsyncLLM.generate() — The LoRA API</h3>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code><span class="code-line"><span class="kw">async def</span> <span class="fn">generate</span>(</span>
+<span class="code-line">    <span class="kw">self</span>,</span>
+<span class="code-line">    <span class="prop">prompt</span>: <span class="fn">PromptType</span>,</span>
+<span class="code-line">    <span class="prop">sampling_params</span>: <span class="fn">SamplingParams</span>,</span>
+<span class="code-line">    <span class="prop">request_id</span>: <span class="fn">str</span>,</span>
+<span class="code-line">    <span class="prop">lora_request</span>: <span class="fn">LoRARequest</span> | <span class="kw">None</span> = <span class="kw">None</span>,</span>
+<span class="code-line">    <span class="prop">priority</span>: <span class="fn">int</span> = <span class="num">0</span>,</span>
+<span class="code-line">) -&gt; <span class="fn">AsyncGenerator</span>[<span class="fn">RequestOutput</span>, <span class="kw">None</span>]:</span></code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>lora_request (optional):</strong> pass a <code>LoRARequest</code> object identifying which adapter to use. If None, the base model runs unmodified. This is the entire LoRA serving API — just one extra parameter.</p>
+              <p class="tl"><strong>Streaming output:</strong> returns an <code>AsyncGenerator</code> — tokens are yielded as they are produced, not buffered until completion. Critical for low-latency user-facing applications.</p>
+              <p class="tl"><strong>priority:</strong> request scheduling priority within the batch. Higher priority requests get KV cache blocks first when memory is constrained.</p>
+              <p class="tl"><strong>Interview angle:</strong> the simplicity of this API is intentional. Multi-adapter serving is entirely transparent to the caller — just attach an adapter ID per request.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 4: Quantization + Group Chat animation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Quantization — Smaller Weights, Same GPU</h2>
+
+        <div class="callout callout-warning animate-in">
+          <div class="callout-icon">⚠️</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Memory Problem</strong>
+            <p>A 70B model at float16 requires ~140 GB GPU RAM — that is 2 A100s just for weights, before any KV cache. <span class="term" data-definition="Reducing weight precision from float16/float32 to lower bit-widths (8-bit, 4-bit). Reduces memory 2-4x with minimal quality loss when done carefully.">Quantization</span> shrinks weights 2–4x, often fitting a 70B on a single A100 (80GB).</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">FP8</code>
+            <span class="badge-desc"><strong>8-bit float.</strong> Minimal quality loss. Natively supported in hardware on H100. Best choice when you have H100s and want near-float16 accuracy at half the memory.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">GPTQ</code>
+            <span class="badge-desc"><strong>4-bit post-training quantization.</strong> Quantizes weights by minimizing reconstruction error per layer. Very popular — large model zoo available. Works well on all GPU types.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">AWQ</code>
+            <span class="badge-desc"><strong><span class="term" data-definition="Activation-Aware Weight Quantization: protects the salient weights most activated by inputs, achieving better quality than GPTQ at the same bit-width.">Activation-aware</span> weight quantization.</strong> Identifies which weights matter most based on activations and protects them. Better quality than GPTQ at the same <span class="term" data-definition="How many bits are used to represent each weight value. Lower bit-width = smaller model = some quality tradeoff.">bit-width</span>.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">GGUF</code>
+            <span class="badge-desc"><strong>llama.cpp format.</strong> Designed for CPU inference — use when you need to run on CPU or edge devices. GPU performance lower than GPTQ/AWQ.</span>
+          </div>
+        </div>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">Systems Design Anchor</strong>
+            <p>INT4 quantization lets you run a 70B model on a single A100 (80 GB). This is the answer to: &ldquo;How would you serve a 70B model on limited hardware?&rdquo; — a top-5 LLM systems interview question.</p>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">Speculative Decoding: The Draft-Verify Loop</h3>
+        <p class="screen-intro">Watch the draft model, target model, and scheduler interact during one speculative decoding step.</p>
+
+        <div class="chat-window" id="chat-module5">
+          <div class="chat-messages">
+            <div class="chat-message" data-msg="0" data-sender="scheduler" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">S</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Scheduler</span>
+                <p>Starting spec decode step. Draft model, please propose 5 tokens for request R42.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="1" data-sender="draft" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-4)">D</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-4)">Draft Model</span>
+                <p>Proposing 5 tokens: &ldquo;the&rdquo;, &ldquo;quick&rdquo;, &ldquo;brown&rdquo;, &ldquo;fox&rdquo;, &ldquo;jumped&rdquo;. Done in 2ms.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="2" data-sender="scheduler" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">S</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Scheduler</span>
+                <p>Target model, verify all 5 draft tokens in one forward pass.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="3" data-sender="target" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-1)">T</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-1)">Target Model (70B)</span>
+                <p>Running forward pass on [context + 5 draft tokens] simultaneously. This costs barely more than running on [context + 1 token] due to parallel attention.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="4" data-sender="target" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-1)">T</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-1)">Target Model (70B)</span>
+                <p>Verdict: Accept &ldquo;the&rdquo; &#10003;, &ldquo;quick&rdquo; &#10003;, &ldquo;brown&rdquo; &#10003;, &ldquo;fox&rdquo; &#10003;. Reject &ldquo;jumped&rdquo; &#10007; — I would have said &ldquo;runs&rdquo;.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="5" data-sender="scheduler" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">S</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Scheduler</span>
+                <p>Accepted 4 of 5 tokens. Appending &ldquo;the quick brown fox runs&rdquo; to output. Acceptance rate this step: 80%.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="6" data-sender="draft" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-4)">D</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-4)">Draft Model</span>
+                <p>Note: with 80% acceptance, we advanced 4 tokens per big-model step. Without spec decoding, we would have advanced 1 token. Effective speedup: 4x for this step.</p>
+              </div>
+            </div>
+          </div>
+          <div class="chat-typing" style="display:none">
+            <div class="chat-avatar" id="chat-module5-typing-avatar">?</div>
+            <div class="chat-typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></div>
+          </div>
+          <div class="chat-controls">
+            <button class="btn chat-next-btn">Next Message</button>
+            <button class="btn chat-all-btn">Play All</button>
+            <button class="btn chat-reset-btn">Replay</button>
+            <span class="chat-progress"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 5: Quiz -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Interview Prep Quiz</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">📋</div>
+          <div class="callout-content">
+            <strong class="callout-title">Scenario-Based Questions</strong>
+            <p>These mirror real interview format: a constraint or workload is given, you pick the right technique. No memorization — reason through the tradeoffs.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module5">
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct. With 5 draft tokens proposed and 3 accepted, the target model advances by 3 tokens (the accepted ones) plus 1 token it would generate anyway at the rejection point = 4 tokens total. But the standard answer interviewers expect: accepted tokens = 3, so we advanced 3 tokens this step instead of 1. The speedup this step is 3x." data-explanation-wrong="Think carefully: the acceptance count IS the number of tokens advanced. If 3 of 5 draft tokens are accepted before the first rejection, the output grows by 3 tokens this step. Compare to baseline: 1 token per step without spec decoding.">
+            <h3 class="quiz-question">Speculative decoding proposes 5 tokens. The target model accepts the first 3 and rejects token 4. How many tokens does the output advance by this step?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>5 — all proposed tokens are advanced regardless.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>3 — only accepted tokens are appended to the output.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>1 — the rejection means we fall back to standard decoding for this step.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>4 — accepted tokens plus the corrected rejection token.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Correct. n-gram speculation requires no extra model weight — it finds repetition patterns in the prompt. For RAG workloads, the same retrieved passages appear across many requests, making n-gram a free speedup. EAGLE is more powerful but requires loading an additional model." data-explanation-wrong="Consider the workload: RAG means the same retrieved text chunks appear in many prompts. n-gram prediction exploits exactly this pattern and requires zero extra GPU memory. EAGLE is overkill here.">
+            <h3 class="quiz-question">Your RAG pipeline retrieves the same 10 documents for 70% of queries. You want speculative decoding speedup with minimal extra GPU memory overhead. Which method do you choose?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>EAGLE — it has the highest acceptance rate of all methods.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Draft model (Llama-3.2-1B) — a small compatible model always outperforms heuristics.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>n-gram — repeated context in RAG prompts means high acceptance rate with zero extra model weight.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>DFlash — Flash Attention tricks work best on retrieval workloads.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-a" data-explanation-right="Correct. LoRA serving loads the base model once and applies per-request adapter matrices. 100 fine-tuned models share one GPU server because only the tiny adapter weights differ — not the full model." data-explanation-wrong="The key insight of LoRA serving: the base model weights are identical for all customers. Only the tiny adapter matrices (often &lt;1% of model size) differ. One server, many adapters.">
+            <h3 class="quiz-question">You serve 100 fine-tuned versions of Llama-3.1-8B for enterprise customers. What is the primary GPU memory advantage of LoRA serving over deploying 100 separate model instances?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>The base model is loaded once; all 100 adapters share it. Total memory = 1 model + 100 tiny adapter matrices instead of 100 full models.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>LoRA quantizes the model automatically, reducing per-instance memory to 4-bit.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Adapters are stored on CPU and paged in only when needed, keeping GPU memory free.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>vLLM merges all 100 adapters into one combined model during startup.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-d" data-explanation-right="Correct. FP8 has native hardware support on H100 — the GPU can compute FP8 matrix multiplications directly without dequantization. This gives you 2x memory savings vs. float16 with near-zero quality loss and no speed penalty." data-explanation-wrong="The key is hardware support. H100 has native FP8 tensor cores. GPTQ and AWQ require dequantization at inference time. GGUF is designed for CPU. FP8 is the correct choice when H100 hardware is available.">
+            <h3 class="quiz-question">You are deploying a 70B model on H100 GPUs and want quantization that minimizes quality loss while halving memory. Which format do you choose?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>GPTQ — most widely supported and largest model zoo.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>AWQ — better quality than GPTQ at the same bit-width.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>GGUF — optimized for modern GPU architectures.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>FP8 — natively supported in H100 tensor cores, minimal quality loss, no dequantization overhead.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module5')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module5')">Try Again</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</section>

@@ -1,0 +1,353 @@
+<section class="module" id="module-2" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+    <header class="module-header animate-in">
+      <span class="module-number">02</span>
+      <h1 class="module-title">PagedAttention &amp; the KV Cache</h1>
+      <p class="module-subtitle">The most important innovation in modern LLM serving</p>
+    </header>
+
+    <div class="module-body">
+
+      <!-- Screen 1: What is the KV Cache? -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">What Interviewers Ask About This</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🎯</div>
+          <div class="callout-content">
+            <strong class="callout-title">The #1 vLLM Interview Question</strong>
+            <p>&ldquo;Explain PagedAttention&rdquo; appears in nearly every ML systems interview. This module gives you the OS virtual memory analogy, concrete numbers, and the code to back it up.</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">Q1</code>
+            <span class="badge-desc">What is the <span class="term" data-definition="A memory region that stores the Key and Value tensors from the attention mechanism for every token the model has processed. Reusing them avoids recomputing attention from scratch for each new token.">KV cache</span> and why is it needed?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q2</code>
+            <span class="badge-desc">What is <span class="term" data-definition="vLLM&apos;s memory management system for the KV cache, inspired by OS virtual memory paging. Instead of one contiguous allocation per request, KV data is stored in fixed-size non-contiguous blocks.">PagedAttention</span>? How is it inspired by OS <span class="term" data-definition="An OS technique where a process&apos;s logical address space is divided into fixed-size pages that map non-contiguously to physical RAM frames. Enables efficient memory use without fragmentation.">virtual memory</span>?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q3</code>
+            <span class="badge-desc">What was wrong with static <span class="term" data-definition="Reserving a fixed, contiguous chunk of GPU RAM for each request upfront, sized for the maximum possible context length. Most of this reserved space typically goes unused.">KV cache allocation</span>?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q4</code>
+            <span class="badge-desc">What is a <span class="term" data-definition="The unit of KV cache storage in vLLM. Each block holds the K and V tensors for a fixed number of tokens (default: 16). Blocks are allocated on demand and freed when a request completes.">block</span> in vLLM&apos;s memory management? What is the default block size?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q5</code>
+            <span class="badge-desc">What is <span class="term" data-definition="vLLM&apos;s optimisation where blocks of tokens are hashed by content. If two requests share the same prefix tokens, they share the same physical KV blocks — no redundant GPU computation.">prefix caching</span> and how does it work?</span>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">What is the KV Cache?</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Secret Scratch Work</strong>
+            <p>When an LLM generates text, it secretly saves a massive amount of scratch work so it does not have to redo computations. That scratch work is the KV cache — and how vLLM manages it is its most important innovation.</p>
+          </div>
+        </div>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <strong>User sends prompt</strong>
+              <p>Prompt: &ldquo;The cat sat on the&rdquo; — 5 tokens arrive at the model.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <strong>Model computes <span class="term" data-definition="In the attention mechanism, each token is projected into three vectors: Query (Q), Key (K), and Value (V). The K and V vectors are the ones saved in the KV cache — they encode what each past token &apos;knows&apos; and &apos;offers&apos; to future tokens.">K,V tensors</span></strong>
+              <p>For each of the 5 tokens, the model projects them into <span class="term" data-definition="A multi-dimensional array — the fundamental data structure for neural network computations. A K or V tensor for one token might be [1, num_heads, head_dim] floats.">tensors</span> representing their keys and values.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <strong>K,V stored in cache</strong>
+              <p>Those 5 tokens&apos; K,V tensors are written to GPU memory for reuse. For a 70B model at 2048-token context, one request&apos;s cache can be 1–2 GB.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">4</div>
+            <div class="step-body">
+              <strong>Next token reuses cache</strong>
+              <p>When generating &ldquo;mat&rdquo;, the model reads the stored K,V — no recomputation of the 5-token prefix needed. Every new token only pays for itself.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">📐</div>
+          <div class="callout-content">
+            <strong class="callout-title">Interview-Ready Numbers</strong>
+            <p>For a 70B parameter model serving a 2048-token context, a single request&apos;s KV cache can be <strong>1–2 GB</strong>. At 80 GB of GPU RAM, that means serving only 40–80 simultaneous requests without PagedAttention.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 2: The Old Way — Static Allocation Problems -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">The Old Way — Static Allocation and Why It Failed</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">🏨</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Hotel Analogy</strong>
+            <p>Static allocation is like a hotel that pre-reserves a suite for every guest <em>before they arrive</em> — even if they only need a single room. Most of the suite sits empty, but no one else can use it.</p>
+          </div>
+        </div>
+
+        <div class="callout callout-warning animate-in">
+          <div class="callout-icon">⚠️</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Fragmentation Problem</strong>
+            <p>4 requests each allocated 2048 tokens = 8 GB reserved. Actual use: 200–800 tokens each. Over 60% of GPU RAM is wasted, sitting idle, blocking new requests from starting.</p>
+          </div>
+        </div>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-1)">
+            <div class="pattern-icon" style="background: var(--color-actor-1)">🧩</div>
+            <h4 class="pattern-title">Fragmentation</h4>
+            <p class="pattern-desc">Pre-reserved space is sized for <em>worst-case</em> context length. A 200-token response still holds 1848 tokens worth of GPU RAM hostage until it finishes. <span class="term" data-definition="Memory fragmentation: reserved but unused memory gaps that cannot be allocated to other requests, reducing effective GPU capacity.">Fragmentation</span> of 60–80% is typical.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-3)">
+            <div class="pattern-icon" style="background: var(--color-actor-3)">📋</div>
+            <h4 class="pattern-title">No Sharing</h4>
+            <p class="pattern-desc">Identical system prompts get fresh allocations for every request. 1000 users with the same chatbot instructions means 1000 separate copies of identical KV data in GPU RAM — pure waste.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🧱</div>
+            <h4 class="pattern-title">Hard Concurrency Cap</h4>
+            <p class="pattern-desc">Max concurrent requests = GPU RAM &divide; max_tokens_per_request. A single oversized request can block dozens of smaller ones. The system degrades predictably as context lengths grow.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: PagedAttention — The Virtual Memory Trick -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">PagedAttention — The OS Virtual Memory Trick</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">🖥️</div>
+          <div class="callout-content">
+            <strong class="callout-title">The OS Analogy (Use This in Interviews)</strong>
+            <p>OS virtual memory maps a process&apos;s logical addresses to non-contiguous physical RAM frames. PagedAttention does exactly the same for KV cache: logical block IDs map to non-contiguous physical GPU memory locations via a block table.</p>
+          </div>
+        </div>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <strong>GPU RAM divided into <span class="term" data-definition="A fixed-size unit of KV cache storage. Default block size in vLLM is 16 tokens. A 1000-token sequence uses about 63 blocks, with only the last block potentially partially filled.">blocks</span> (pages)</strong>
+              <p>All available GPU KV cache RAM is sliced into equal-sized blocks upfront. Default: <strong>16 tokens per block</strong>. A 1000-token sequence needs ~63 blocks.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <strong>Blocks allocated on demand</strong>
+              <p>A request starts with zero blocks. As it generates tokens, new blocks are allocated from the free pool — only as needed, never speculatively.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <strong><span class="term" data-definition="A per-request data structure mapping logical block indices (0, 1, 2, ...) to the physical block IDs where the KV data actually lives in GPU memory. Non-contiguous physical layout is fine — the block table handles translation.">Block table</span> maps logical → physical</strong>
+              <p>Each request has a block table: logical block 0 &rarr; physical block 47, logical block 1 &rarr; physical block 3, etc. Blocks can be anywhere in GPU RAM — no contiguity required.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">4</div>
+            <div class="step-body">
+              <strong>Freed immediately on completion</strong>
+              <p>When a request finishes, its blocks return to the free pool instantly. The next request can use those exact physical locations — near-zero fragmentation.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">📏</div>
+          <div class="callout-content">
+            <strong class="callout-title">Memorise This Number</strong>
+            <p>Default block size = <strong>16 tokens</strong>. A 1000-token sequence uses <strong>~63 blocks</strong>. Only the final block may be partially filled — maximum waste is 15 tokens worth of memory (one block minus one token). Compare that to 1848 tokens wasted under static allocation.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 4: Prefix Caching -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Prefix Caching — Reuse Across Requests</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">♻️</div>
+          <div class="callout-content">
+            <strong class="callout-title">The System Prompt Problem</strong>
+            <p>If 1000 users send requests with the same 500-token system prompt, naive serving computes it 1000 times. Prefix caching computes it once — and shares those physical KV blocks across every matching request.</p>
+          </div>
+        </div>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">get_computed_blocks</span>(<span class="code-property">self</span>, request: Request) <span class="code-operator">-></span> <span class="code-function">tuple</span>[KVCacheBlocks, <span class="code-function">int</span>]:</span>
+<span class="code-line">    <span class="code-string">"""Get the computed (cached) blocks for the request.</span></span>
+<span class="code-line">    <span class="code-string">Note that the computed blocks must be full."""</span></span>
+<span class="code-line">    <span class="code-keyword">if not</span> <span class="code-property">self</span>.enable_caching <span class="code-keyword">or</span> request.skip_reading_prefix_cache:</span>
+<span class="code-line">        <span class="code-keyword">return</span> <span class="code-property">self</span>.empty_kv_cache_blocks, <span class="code-number">0</span></span>
+<span class="code-line"></span>
+<span class="code-line">    <span class="code-comment"># NOTE: When all tokens hit the cache, we must recompute the last token</span></span>
+<span class="code-line">    <span class="code-comment"># to obtain logits. Thus, set max_cache_hit_length to prompt_length - 1.</span></span>
+<span class="code-line">    max_cache_hit_length <span class="code-operator">=</span> request.num_tokens <span class="code-operator">-</span> <span class="code-number">1</span></span>
+<span class="code-line">    computed_blocks, num_new_computed_tokens <span class="code-operator">=</span> (</span>
+<span class="code-line">        <span class="code-property">self</span>.coordinator.<span class="code-function">find_longest_cache_hit</span>(</span>
+<span class="code-line">            request.block_hashes, max_cache_hit_length</span>
+<span class="code-line">        )</span>
+<span class="code-line">    )</span>
+<span class="code-line">    <span class="code-keyword">return</span> <span class="code-property">self</span>.<span class="code-function">create_kv_cache_blocks</span>(computed_blocks), num_new_computed_tokens</span>
+            </code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>Purpose:</strong> Before scheduling a new request, check whether any of its prompt prefix blocks are already cached from a previous request.</p>
+              <p class="tl"><strong>Fast exit:</strong> If caching is disabled or this request opted out, return empty — no lookup needed.</p>
+              <p class="tl"><strong>The prompt-minus-1 trick:</strong> Even if every token is cached, the last token must be recomputed to produce logits for sampling the <em>next</em> token. So the max cache hit length is prompt_length minus one.</p>
+              <p class="tl"><strong>Hash lookup:</strong> The coordinator checks block_hashes — a list of content hashes, one per block — against the global cache. Returns the longest matching prefix of already-computed blocks.</p>
+              <p class="tl"><strong>Return value:</strong> The cached KV blocks (to be reused without GPU work) plus how many new tokens need fresh computation.</p>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">How Prefix Caching Works: A Request Arrives</h2>
+
+        <div class="chat-window" id="chat-module2">
+          <div class="chat-messages">
+            <div class="chat-message" data-msg="0" data-sender="request" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-4)">R</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-4)">Incoming Request</span>
+                <p>I have a 500-token system prompt + 100 new tokens. Checking if you have any of this cached.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="1" data-sender="manager" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">KV</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">KVCacheManager</span>
+                <p>Got it. Computing block hashes for your 600 tokens. That is 37 full blocks plus a partial. Let me check the BlockPool for matching hashes...</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="2" data-sender="manager" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">KV</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">KVCacheManager</span>
+                <p>BlockPool says: first 31 blocks are a cache hit (your system prompt matches a previous request). Only 6 blocks need new GPU computation.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="3" data-sender="pool" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-5)">BP</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-5)">BlockPool</span>
+                <p>Confirmed. I am pinning those 31 cached blocks so they are not evicted. Allocating 6 fresh blocks for the new tokens. Block table ready.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="4" data-sender="request" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-4)">R</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-4)">Incoming Request</span>
+                <p>So I skip 83% of my prompt computation? That is a massive <span class="term" data-definition="Throughput: the number of tokens or requests a system processes per second. Prefix caching improves throughput by eliminating redundant GPU computation for shared prefixes.">throughput</span> win. Thanks — sending to Scheduler now.</p>
+              </div>
+            </div>
+          </div>
+          <div class="chat-typing" style="display:none">
+            <div class="chat-avatar" id="chat-module2-typing-avatar">?</div>
+            <div class="chat-typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></div>
+          </div>
+          <div class="chat-controls">
+            <button class="btn chat-next-btn">Next Message</button>
+            <button class="btn chat-all-btn">Play All</button>
+            <button class="btn chat-reset-btn">Replay</button>
+            <span class="chat-progress"></span>
+          </div>
+        </div>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">📈</div>
+          <div class="callout-content">
+            <strong class="callout-title">Production Impact</strong>
+            <p>In production chatbot workloads with fixed system prompts, prefix caching routinely achieves <strong>80%+ cache hit rates</strong>. This is a massive throughput multiplier — cite this number in interviews.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 5: Quiz -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Interview Prep Quiz</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">🎤</div>
+          <div class="callout-content">
+            <strong class="callout-title">Four Questions — All From Real Interviews</strong>
+            <p>These cover every angle interviewers probe on PagedAttention: concept, numbers, analogy, and applied reasoning.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module2">
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct — KV stands for Key and Value. These are two of the three projection vectors in the attention mechanism (the third is Query, Q). Keys and Values are cached because they are reusable across future tokens; Queries are computed fresh for each new token." data-explanation-wrong="Not quite. Think about the attention mechanism: each token is projected into three vectors. The cache stores two of them — the ones that represent what past tokens offer to future tokens.">
+            <h3 class="quiz-question">What does &ldquo;KV&rdquo; stand for in KV cache?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Kernel and Vector — the GPU kernel outputs stored for reuse</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Key and Value — the attention projection tensors cached per token</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Known and Verified — the tokens that have already been validated</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Correct — static allocation reserves GPU RAM at the maximum context length for each request upfront, regardless of actual usage. A 200-token response still holds 1848 tokens worth of memory hostage until completion. This is the fragmentation problem PagedAttention solves." data-explanation-wrong="Not quite. The waste in static allocation comes from the gap between the pre-reserved maximum size and the actual usage. Most requests do not use anywhere near their maximum allocated context.">
+            <h3 class="quiz-question">Why does static KV cache allocation waste 60–80% of GPU memory?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>GPU memory alignment requirements force large padding between allocations</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>The KV cache tensors themselves are low-precision and leave gaps in memory</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Memory is pre-reserved at maximum context length but most requests use far fewer tokens</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-a" data-explanation-right="Correct — vLLM&apos;s default block size is 16 tokens. A 1000-token sequence uses 62 full blocks plus a partial 13th block = 63 blocks total. Only the last block may be partially filled — worst-case waste is 15 tokens (one block minus one token)." data-explanation-wrong="Not quite. The default block size in vLLM is 16 tokens. Divide the sequence length by the block size to get the number of blocks, rounding up for the partial final block.">
+            <h3 class="quiz-question">How many KV cache blocks does a 1000-token sequence require in vLLM with default settings?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>~63 blocks (default block size is 16 tokens; 1000 / 16 = 62.5, rounded up)</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>~100 blocks (default block size is 10 tokens)</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>1000 blocks (one block per token by default)</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct — prefix caching hashes token blocks by content. Two requests sharing the same 500-token system prompt produce identical block hashes for those 31 blocks. vLLM detects the cache hit and reuses the already-computed physical KV blocks. User B skips ~83% of its prompt computation." data-explanation-wrong="Not quite. Think about how prefix caching detects reusable computation: it uses content hashing. If User B&apos;s first 500 tokens are identical to User A&apos;s, their block hashes match — and vLLM can reuse the stored KV blocks directly.">
+            <h3 class="quiz-question">User A just finished a chat with a 500-token system prompt + 100 user tokens. User B sends a new request with the same 500-token system prompt + 80 different user tokens. What happens under prefix caching?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>User B&apos;s request is rejected — cached blocks are locked until User A&apos;s session expires</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>User B reuses User A&apos;s system prompt blocks via hash match — only the 80 new tokens need GPU computation</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>User B gets a copy of the cached blocks but must still recompute them to verify correctness</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module2')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module2')">Try Again</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</section>

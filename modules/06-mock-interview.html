@@ -1,0 +1,382 @@
+<section class="module" id="module-6" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+    <header class="module-header animate-in">
+      <span class="module-number">06</span>
+      <h1 class="module-title">Mock Interview — Put It All Together</h1>
+      <p class="module-subtitle">You have trained. Now it is time to run the match.</p>
+    </header>
+
+    <div class="module-body">
+
+      <!-- Screen 1: The Interview Question Map -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">The Interview Question Map</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🗺️</div>
+          <div class="callout-content">
+            <strong class="callout-title">Interviewers Follow a Decision Tree — You Can Map It in Advance</strong>
+            <p>Every LLM systems interview clusters around the same four component areas. When you answer deeply on one, the interviewer drills into adjacent questions. Click each zone to see what comes next.</p>
+          </div>
+        </div>
+
+        <div class="arch-diagram animate-in">
+          <div class="arch-zone">
+            <h4 class="arch-zone-label">Memory Management</h4>
+            <div class="arch-component" data-desc="Q1: What is KV cache and why does it exist? → Q2: What is PagedAttention and how does virtual memory apply? → Q3: What are blocks and block tables? → Q4: What is prefix caching and how does hash-based lookup work? → Q5: What happens when KV cache is full — eviction or recompute?" onclick="showArchDesc(this)">
+              <div class="arch-icon">🗄️</div>
+              <span>KV Cache &amp; PagedAttention</span>
+            </div>
+          </div>
+          <div class="arch-zone">
+            <h4 class="arch-zone-label">Scheduling</h4>
+            <div class="arch-component" data-desc="Q1: What is continuous batching? How is it different from static batching? → Q2: What is the difference between prefill and decode? → Q3: What is chunked prefill and why does it matter? → Q4: How does the scheduler handle memory pressure? → Q5: What is preemption?" onclick="showArchDesc(this)">
+              <div class="arch-icon">📋</div>
+              <span>Scheduler &amp; Batching</span>
+            </div>
+          </div>
+          <div class="arch-zone">
+            <h4 class="arch-zone-label">Execution</h4>
+            <div class="arch-component" data-desc="Q1: Walk me through EngineCore.step() from scheduler to token. → Q2: What is tensor parallelism? What about pipeline parallelism? → Q3: What are CUDA graphs and why does vLLM use them? → Q4: How does vLLM handle multi-node distributed inference? → Q5: What is the role of the Executor vs. Worker?" onclick="showArchDesc(this)">
+              <div class="arch-icon">🖥️</div>
+              <span>Execution &amp; Parallelism</span>
+            </div>
+          </div>
+          <div class="arch-zone">
+            <h4 class="arch-zone-label">Advanced</h4>
+            <div class="arch-component" data-desc="Q1: Explain speculative decoding. What is the math behind the speedup? → Q2: What is the draft model? What methods does vLLM support? → Q3: How does vLLM serve 100 LoRA adapters without 100 GPU servers? → Q4: Which quantization format for H100 with minimal quality loss? → Q5: When does speculative decoding hurt latency?" onclick="showArchDesc(this)">
+              <div class="arch-icon">⚡</div>
+              <span>Advanced Techniques</span>
+            </div>
+          </div>
+          <div class="arch-description" id="arch-desc">Click any topic zone to see the full interview question cluster</div>
+        </div>
+      </section>
+
+      <!-- Screen 2: The Big Systems Design Question -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">The Big Systems Design Question</h2>
+
+        <div class="scenario-block animate-in">
+          <div class="scenario-context">
+            <span class="scenario-label">Scenario</span>
+            <p>You are the founding ML infrastructure engineer at a startup. Your product uses a 13B parameter LLM. You expect 10,000 daily active users, peak 500 concurrent sessions, average 500 tokens input plus 300 tokens output per request.</p>
+          </div>
+        </div>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">What Interviewers Are Actually Testing</strong>
+            <p>They are not looking for a memorized answer. They want to see you reason through tradeoffs live: memory estimates, parallelism choice, caching strategy, latency vs. throughput priorities.</p>
+          </div>
+        </div>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body"><strong>Estimate model memory</strong><p>13B parameters × 2 bytes (float16) = ~26 GB for weights. Plus <span class="term" data-definition="Key-Value cache: stores intermediate attention tensors for each token so they do not need to be recomputed. Grows linearly with sequence length and batch size.">KV cache</span> at peak load. One A100 (80 GB) is viable; tight but possible. Two A100s gives comfortable headroom.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body"><strong>Estimate peak throughput requirement</strong><p>500 concurrent sessions × 300 output tokens = 150,000 tokens in flight simultaneously. You need to sustain this while maintaining low <span class="term" data-definition="Time To First Token: the latency from receiving a request to producing the very first output token. Dominated by prefill processing time.">TTFT</span> for interactive feel.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body"><strong>Choose parallelism strategy</strong><p><span class="term" data-definition="Tensor Parallel size: how many GPUs split each transformer layer. TP=1 means a single GPU. TP=2 means each layer is split across 2 GPUs, requiring NVLink-speed AllReduce after every layer.">TP</span>=1 on a single A100 if weights fit. TP=2 if memory-constrained. Avoid <span class="term" data-definition="Pipeline Parallelism: assigns layer groups to different GPUs in an assembly-line fashion. Lower communication overhead than TP but adds inter-stage latency.">pipeline parallelism</span> for a 13B model — the added latency is not worth it at this scale.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">4</div>
+            <div class="step-body"><strong>Enable prefix caching</strong><p>High probability that all 10K users share the same system prompt. <span class="term" data-definition="An optimization that reuses already-computed KV blocks for identical prompt prefixes across requests. Identified by hashing token sequences. Reduces prefill cost to near-zero for matching prefixes.">Prefix caching</span> eliminates the prefill cost for shared context — this alone can halve TTFT for your workload.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">5</div>
+            <div class="step-body"><strong>Configure chunked prefill</strong><p>With 500 concurrent sessions, some requests will have long prompts (500 tokens). Without <span class="term" data-definition="Splitting a long prefill into smaller chunks processed across multiple scheduler iterations. Prevents one large prefill from blocking all decoding requests and spiking TTFT for everyone else.">chunked prefill</span>, one long prefill can stall all 499 other decode requests for an entire iteration.</p></div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">6</div>
+            <div class="step-body"><strong>Evaluate speculative decoding</strong><p>Add spec decoding if latency matters more than throughput — but only if the acceptance rate stays above 60%. For mixed short/long output workloads, profile first. Spec decoding can hurt <span class="term" data-definition="Tokens Per Second: the rate at which new tokens are generated. A throughput-oriented metric, in contrast to TTFT which is latency-oriented.">TPS</span> if most requests produce short outputs.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: Rapid-Fire Concept Drill -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Rapid-Fire Concept Drill</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">⏱️</div>
+          <div class="callout-content">
+            <strong class="callout-title">Can You Answer These in 30 Seconds Each?</strong>
+            <p>These are the six highest-frequency questions across all LLM systems interviews. Cold answers, no looking up. Go.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module6">
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct. PagedAttention is directly inspired by OS virtual memory: KV cache is divided into fixed-size blocks (like pages), referenced by a block table (like a page table). Blocks are allocated non-contiguously, eliminating fragmentation — exactly like how virtual memory manages physical RAM." data-explanation-wrong="PagedAttention is explicitly modeled after OS virtual memory. The block table is a page table. Fixed-size blocks eliminate fragmentation the same way paging does in operating systems.">
+            <h3 class="quiz-question">What OS concept does PagedAttention borrow from?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>File system journaling — for crash recovery of partially written KV blocks.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Virtual memory paging — non-contiguous fixed-size blocks managed via a block table (page table equivalent).</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Thread scheduling — round-robin allocation of KV slots to requests.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Memory-mapped files — KV blocks are mapped directly from disk to GPU memory.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Correct. Prefill processes all prompt tokens in one parallel forward pass — compute-bound and fast per token. Decode generates one token per forward pass autoregressively — memory-bandwidth bound and slower per token. This asymmetry is why they are scheduled differently." data-explanation-wrong="The core distinction is parallelism and bottleneck type. Prefill is parallel (all prompt tokens at once, compute-bound). Decode is sequential (one new token per pass, memory-bandwidth bound).">
+            <h3 class="quiz-question">What is the key difference between prefill and decode in LLM inference?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill uses the CPU; decode uses the GPU.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill generates tokens; decode processes the input prompt.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill processes all prompt tokens in parallel (compute-bound); decode generates one token per pass (memory-bandwidth bound).</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill runs on the target model; decode runs on the draft model.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct. 3 of 5 tokens are accepted before the first rejection. The output advances by exactly 3 tokens this step (the accepted ones). Compare to baseline without spec decoding: 1 token per step. Speedup this step: 3x." data-explanation-wrong="Count only the accepted tokens before the first rejection — that is 3. The rejected token (position 4) and everything after it are discarded. Output grows by 3 tokens.">
+            <h3 class="quiz-question">In speculative decoding, the draft model proposes 5 tokens. The target model accepts tokens 1, 2, 3 and rejects token 4. How many tokens does the sequence advance by?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>5 — all proposed tokens are committed.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>3 — only the accepted prefix is appended to the output.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>4 — the 3 accepted tokens plus the corrected token 4.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>1 — rejection resets to standard single-token decode for this step.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-a" data-explanation-right="Correct. TP=4 means each transformer layer is split across 4 GPUs. Each GPU holds 1/4 of every weight matrix (attention heads and MLP columns). After each layer, an AllReduce operation aggregates partial results across all 4 GPUs." data-explanation-wrong="TP refers to how the MODEL is partitioned, not the data. TP=4 means each layer is distributed across 4 GPUs simultaneously — not 4 data replicas.">
+            <h3 class="quiz-question">What does TP=4 mean for transformer layer execution?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Each transformer layer is split across 4 GPUs; each GPU computes 1/4 of the activations and results are merged via AllReduce.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>4 independent model replicas each handle a separate fraction of incoming requests.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>The model is split into 4 pipeline stages, each GPU running a contiguous group of layers.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Tokens are processed in groups of 4 simultaneously per GPU.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Correct. When the acceptance rate falls below roughly 50%, the overhead of running the draft model plus the target model verification outweighs the token-per-step gain. The effective throughput drops below standard single-token decode." data-explanation-wrong="There is a crossover point: if too few draft tokens are accepted, you are paying the cost of running both models for less than 1 token of net gain per big-model step. The threshold is approximately 50% acceptance rate.">
+            <h3 class="quiz-question">Below what acceptance rate does speculative decoding become harmful to throughput?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Below 90% — any rejection is too costly.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Below 70% — spec decoding only helps with near-perfect drafts.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Below roughly 50% — the dual-model overhead exceeds the per-step token gain.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Speculative decoding always helps — rejected tokens still do not hurt output quality.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-d" data-explanation-right="Correct. In a chatbot, nearly every user begins with the same system prompt. Prefix caching computes the KV cache for that shared prefix once and reuses it for all subsequent requests — eliminating prefill cost for the shared portion. TTFT drops dramatically." data-explanation-wrong="The key advantage is eliminating redundant prefill computation. For chatbots, the system prompt is identical across users. Prefix caching hashes token sequences and reuses matching KV blocks rather than recomputing them.">
+            <h3 class="quiz-question">What is the key advantage of prefix caching for chatbot workloads specifically?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It reduces the number of output tokens needed per response.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It compresses KV cache blocks using quantization automatically.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It lets multiple users share the same decode-phase KV blocks.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>The shared system prompt is computed once and reused — near-zero TTFT for all users because prefill of the common prefix is eliminated.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module6')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module6')">Try Again</button>
+        </div>
+      </section>
+
+      <!-- Screen 4: The Follow-Up Chain — Interviewer Drill -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">The Follow-Up Chain — &ldquo;And Then What?&rdquo;</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">🔍</div>
+          <div class="callout-content">
+            <strong class="callout-title">Depth Over Breadth</strong>
+            <p>The interviewer is not testing how many topics you know. They pick ONE concept and drill 4–5 levels deep. PagedAttention is the most common target. Practice going all the way down.</p>
+          </div>
+        </div>
+
+        <div class="chat-window" id="chat-module6">
+          <div class="chat-messages">
+            <div class="chat-message" data-msg="0" data-sender="interviewer" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">I</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Interviewer</span>
+                <p>Tell me how vLLM manages KV cache memory. What is PagedAttention?</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="1" data-sender="candidate" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-5)">Y</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-5)">You</span>
+                <p>PagedAttention divides the KV cache into fixed-size blocks — analogous to memory pages in an OS. Each request gets a block table mapping logical token positions to physical block addresses. Blocks are allocated non-contiguously, eliminating fragmentation.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="2" data-sender="interviewer" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">I</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Interviewer</span>
+                <p>Good. Now how does prefix caching layer on top of that?</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="3" data-sender="candidate" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-5)">Y</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-5)">You</span>
+                <p>vLLM hashes each block&apos;s token sequence. When a new request arrives, the scheduler calls <code>get_computed_blocks()</code> to look up hash matches. Any block whose hash exists in the prefix cache is reused — the prefill for that portion is skipped entirely.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="4" data-sender="interviewer" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">I</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Interviewer</span>
+                <p>What happens when the KV cache is completely full and a new request arrives?</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="5" data-sender="candidate" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-5)">Y</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-5)">You</span>
+                <p>The scheduler triggers <span class="term" data-definition="Suspending a running request and freeing its KV blocks to make room for higher-priority requests. The evicted request is requeued and its KV cache is either swapped to CPU memory or recomputed from scratch when it resumes.">preemption</span>: an existing request is suspended and its KV blocks are freed or swapped to CPU. The evicted request is moved back to the waiting queue to resume later.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="6" data-sender="interviewer" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">I</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Interviewer</span>
+                <p>How does eviction interact with continuous batching? Does the evicted request just disappear?</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="7" data-sender="candidate" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-5)">Y</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-5)">You</span>
+                <p>No — the request is suspended, not dropped. vLLM uses reference counting on blocks: when ref count hits zero, the block is free. The suspended request is requeued. When memory is available again, it re-enters the running batch. KV blocks are either recomputed or restored from CPU swap depending on the configured strategy.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="8" data-sender="interviewer" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">I</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Interviewer</span>
+                <p>How would you tune block size? What is the tradeoff?</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="9" data-sender="candidate" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-5)">Y</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-5)">You</span>
+                <p>Smaller blocks give finer granularity — less internal fragmentation — but more block table entries and higher metadata overhead. Larger blocks reduce overhead but waste space when sequences end mid-block. The vLLM default is 16 tokens. For very long contexts, you might increase to 32 to reduce the block table size.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="10" data-sender="interviewer" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">I</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Interviewer</span>
+                <p>Excellent. That is exactly the kind of depth we are looking for. You clearly understand the system end-to-end.</p>
+              </div>
+            </div>
+          </div>
+          <div class="chat-typing" style="display:none">
+            <div class="chat-avatar" id="chat-module6-typing-avatar">?</div>
+            <div class="chat-typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></div>
+          </div>
+          <div class="chat-controls">
+            <button class="btn chat-next-btn">Next Message</button>
+            <button class="btn chat-all-btn">Play All</button>
+            <button class="btn chat-reset-btn">Replay</button>
+            <span class="chat-progress"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 5: Architecture Critique + Summary -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Final Architecture Critique</h2>
+
+        <div class="scenario-block animate-in">
+          <div class="scenario-context">
+            <span class="scenario-label">Critique This Config</span>
+            <p>A company deployed vLLM for a customer support chatbot: single A100, TP=1, prefix caching disabled, chunked prefill disabled, speculative decoding enabled with EAGLE. All users share the same 300-token system prompt. Average response is 80 tokens.</p>
+          </div>
+        </div>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🔍</div>
+          <div class="callout-content">
+            <strong class="callout-title">Identify the Two Configuration Mistakes</strong>
+            <p>One mistake wastes significant compute on every single request. The other adds cost and complexity for a workload where it provides no benefit.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module6-critique">
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Correct. Prefix caching is disabled — but all users share a 300-token system prompt. Without prefix caching, vLLM recomputes the KV cache for those 300 tokens on EVERY request. Enabling prefix caching computes it once and reuses it for all users. This is the highest-impact fix for this workload." data-explanation-wrong="Focus on what is shared across users. A 300-token system prompt appears in every single request. Without prefix caching, those 300 tokens are re-prefilled every time. That is the most wasteful omission in this config.">
+            <h3 class="quiz-question">Which missing feature represents the biggest wasted compute for this specific workload?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>TP=1 — the model should be distributed across multiple GPUs.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Chunked prefill disabled — long prompts are stalling decode requests.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefix caching disabled — 300 shared system prompt tokens are being re-prefilled on every single request.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>EAGLE draft model not warmed up — the draft model needs precompilation.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct. Speculative decoding with EAGLE adds memory overhead (draft model weights) and complexity. But the workload produces only ~80 tokens per response. At 80 tokens, acceptance rate variance matters less, and the draft model overhead may not be worth it. For short outputs, spec decoding provides minimal speedup and can hurt throughput if acceptance rate is marginal." data-explanation-wrong="Think about what speculative decoding optimizes: it accelerates long decode sequences by accepting multiple tokens per step. For short 80-token responses, you get fewer steps to amortize the draft model cost. EAGLE also requires loading an additional model into GPU memory.">
+            <h3 class="quiz-question">Which enabled feature is likely adding overhead with minimal benefit given 80-token average responses?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>TP=1 — single-GPU inference is too slow for 80-token responses.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Speculative decoding with EAGLE — adds draft model memory overhead with limited speedup for short 80-token outputs.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Single A100 — a chatbot workload requires multiple GPUs to handle concurrent users.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>There are no configuration mistakes — this config is optimal for chatbots.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module6-critique')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module6-critique')">Try Again</button>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 3rem">The 5 Anchor Concepts — Memorize These Cold</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">🏆</div>
+          <div class="callout-content">
+            <strong class="callout-title">You Are Ready</strong>
+            <p>You have covered vLLM from first principles to production tradeoffs. These five anchor concepts are the skeleton every interview answer hangs on. Know them perfectly and you can reconstruct everything else from first principles under pressure.</p>
+          </div>
+        </div>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-2)">
+            <div class="pattern-icon" style="background: var(--color-actor-2)">🗄️</div>
+            <h4 class="pattern-title">1. PagedAttention</h4>
+            <p class="pattern-desc">OS virtual memory for KV cache. Fixed-size non-contiguous blocks managed via a block table. Eliminates fragmentation, enables prefix sharing, enables preemption.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🚦</div>
+            <h4 class="pattern-title">2. Continuous Batching</h4>
+            <p class="pattern-desc">Dynamic batch membership per iteration. Any time a request finishes, a new one joins immediately. The GPU never idles waiting for the slowest request.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-5)">
+            <div class="pattern-icon" style="background: var(--color-actor-5)">🔁</div>
+            <h4 class="pattern-title">3. Prefix Caching</h4>
+            <p class="pattern-desc">Hash-based KV block reuse across requests. Shared system prompts are computed once. Subsequent requests get near-zero TTFT for the matching prefix.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-1)">
+            <div class="pattern-icon" style="background: var(--color-actor-1)">⚡</div>
+            <h4 class="pattern-title">4. Speculative Decoding</h4>
+            <p class="pattern-desc">Draft K tokens cheaply, verify in one big-model pass. Acceptance rate drives speedup. Output is identical to standard decoding — zero quality tradeoff.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-3)">
+            <div class="pattern-icon" style="background: var(--color-actor-3)">🔌</div>
+            <h4 class="pattern-title">5. LoRA Serving</h4>
+            <p class="pattern-desc">Base model plus hot-swappable adapters per request. 100 fine-tuned models served on 1 GPU server. Adapter specified per-request via <code>lora_request</code>.</p>
+          </div>
+        </div>
+
+      </section>
+
+    </div>
+  </div>
+</section>

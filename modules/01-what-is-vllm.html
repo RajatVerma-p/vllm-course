@@ -1,0 +1,233 @@
+<section class="module" id="module-1" style="background: var(--color-bg)">
+  <div class="module-content">
+    <header class="module-header animate-in">
+      <span class="module-number">01</span>
+      <h1 class="module-title">What is vLLM?</h1>
+      <p class="module-subtitle">The serving framework that makes production LLMs possible</p>
+    </header>
+
+    <div class="module-body">
+
+      <!-- Screen 1: The Problem -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">What Interviewers Ask About This</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🎯</div>
+          <div class="callout-content">
+            <strong class="callout-title">High-Frequency Interview Topics</strong>
+            <p>Master this module and you can confidently answer these three questions that open every LLM systems interview.</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">Q1</code>
+            <span class="badge-desc">What is <span class="term" data-definition="vLLM is an open-source LLM inference and serving library built at UC Berkeley. It achieves high throughput via PagedAttention, continuous batching, and prefix caching.">vLLM</span> and what problem does it solve?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q2</code>
+            <span class="badge-desc">What were the limitations of naive <span class="term" data-definition="LLM inference is the process of running a trained model to generate text from a prompt. It is GPU-memory-bound and computationally expensive.">LLM serving</span> before vLLM?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q3</code>
+            <span class="badge-desc">What is the high-level architecture of vLLM — and what does each component do?</span>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">The Problem: Naive Serving Wastes GPUs</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">The Core Insight</strong>
+            <p>When you call an AI API and get tokens streaming back, there is a GPU server somewhere generating those tokens one at a time. How that server handles 10,000 simultaneous users is the problem vLLM solves.</p>
+          </div>
+        </div>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-1)">
+            <div class="pattern-icon" style="background: var(--color-actor-1)">🗂️</div>
+            <h4 class="pattern-title">Static Memory Allocation</h4>
+            <p class="pattern-desc">All <span class="term" data-definition="GPU RAM — the high-bandwidth memory on a graphics card. For an A100, this is 40–80 GB. It is the scarcest resource in LLM serving.">GPU RAM</span> was pre-reserved per request at the maximum context length — even if the request only used 200 of 2048 tokens. Up to 80% wasted.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-3)">
+            <div class="pattern-icon" style="background: var(--color-actor-3)">🐌</div>
+            <h4 class="pattern-title">Sequential Serving</h4>
+            <p class="pattern-desc">One request at a time meant a 50-token request had to wait for the previous 2000-token request to fully finish. <span class="term" data-definition="The number of requests (or tokens) a system can process per second. Higher throughput = more users served with the same hardware.">Throughput</span> and <span class="term" data-definition="The time from sending a request to receiving the first token. Lower latency = more responsive user experience.">latency</span> both suffered badly.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🔁</div>
+            <h4 class="pattern-title">No Memory Reuse</h4>
+            <p class="pattern-desc">Identical system prompts — like a 500-token chatbot instruction — were recomputed for every single request. The <span class="term" data-definition="The KV cache stores the Key and Value tensors from the attention mechanism for all tokens the model has processed. Reusing it avoids redundant computation on repeated inputs.">KV cache</span> was never shared across requests.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 2: Three Core Innovations + Data Flow Animation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">vLLM&apos;s Three Core Innovations</h2>
+
+        <div class="step-cards animate-in">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <strong><span class="term" data-definition="vLLM&apos;s memory management system inspired by OS virtual memory. Stores KV cache in fixed-size non-contiguous pages (blocks) instead of one contiguous allocation per request. Near-zero memory waste.">PagedAttention</span></strong>
+              <p>Memory pages instead of contiguous blocks — reclaims 60-80% GPU RAM waste from fragmentation. Covered in depth in Module 2.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <strong><span class="term" data-definition="A scheduling strategy where new requests join the running batch as soon as a slot frees, rather than waiting for the whole batch to complete. Pioneered by the Orca paper (2022).">Continuous Batching</span></strong>
+              <p>Mix new and ongoing requests in every GPU step. When one request finishes, another joins immediately — the GPU never idles waiting for stragglers.</p>
+            </div>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <strong><span class="term" data-definition="vLLM hashes each block of tokens. If two requests share the same prefix (e.g. a system prompt), they reuse the already-computed KV blocks — no redundant GPU work.">Prefix Caching</span></strong>
+              <p>Reuse KV computations for repeated prompt prefixes. 1000 users sharing the same system prompt means computing it once, not 1000 times.</p>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">The Request Pipeline: 5 Actors</h2>
+
+        <div class="flow-animation" data-steps='[{"highlight":"flow1-actor-1","label":"User sends a prompt to the vLLM API endpoint"},{"highlight":"flow1-actor-2","label":"API Server receives the HTTP request and validates it","packet":true,"from":"1-actor-1","to":"1-actor-2"},{"highlight":"flow1-actor-3","label":"AsyncLLM / LLM entrypoint queues the request for the engine","packet":true,"from":"1-actor-2","to":"1-actor-3"},{"highlight":"flow1-actor-4","label":"EngineCore runs schedule() then execute_model() in a tight loop","packet":true,"from":"1-actor-3","to":"1-actor-4"},{"highlight":"flow1-actor-5","label":"GPUModelRunner runs the transformer forward pass on the GPU","packet":true,"from":"1-actor-4","to":"1-actor-5"},{"highlight":"flow1-actor-1","label":"Generated tokens stream back to the user","packet":true,"from":"1-actor-5","to":"1-actor-1"}]'>
+          <div class="flow-actors">
+            <div class="flow-actor" id="flow1-actor-1"><div class="flow-actor-icon">👤</div><span>User</span></div>
+            <div class="flow-actor" id="flow1-actor-2"><div class="flow-actor-icon">🌐</div><span>API Server</span></div>
+            <div class="flow-actor" id="flow1-actor-3"><div class="flow-actor-icon">⚙️</div><span>AsyncLLM</span></div>
+            <div class="flow-actor" id="flow1-actor-4"><div class="flow-actor-icon">🧠</div><span>EngineCore</span></div>
+            <div class="flow-actor" id="flow1-actor-5"><div class="flow-actor-icon">🎮</div><span>GPUModelRunner</span></div>
+          </div>
+          <div class="flow-packet" id="flow-packet-1"></div>
+          <div class="flow-step-label" id="flow-label-1">Click &ldquo;Next Step&rdquo; to trace a request through vLLM</div>
+          <div class="flow-controls">
+            <button class="btn flow-next-btn">Next Step</button>
+            <button class="btn flow-reset-btn">Restart</button>
+            <span class="flow-progress"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: Cast of Characters + Code Translation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">The Cast of Characters</h2>
+
+        <div class="icon-rows stagger-children">
+          <div class="icon-row animate-in">
+            <div class="icon-circle" style="background: var(--color-actor-2)">🌐</div>
+            <div><strong>API Server</strong><p>The front door — serves an <span class="term" data-definition="An API specification compatible with OpenAI&apos;s /v1/completions and /v1/chat/completions endpoints. Drop-in replacement so existing code works without changes.">OpenAI-compatible</span> HTTP interface. Built on <span class="term" data-definition="A modern Python web framework optimised for async I/O. vLLM uses it to handle many simultaneous HTTP connections without blocking.">FastAPI</span>. Validates requests and streams tokens back.</p></div>
+          </div>
+          <div class="icon-row animate-in">
+            <div class="icon-circle" style="background: var(--color-actor-3)">⚙️</div>
+            <div><strong>AsyncLLM / LLM Entrypoint</strong><p>Your Python interface. <span class="term" data-definition="The synchronous entrypoint: llm.generate([prompts]). Blocks until all results are ready. Best for offline batch jobs.">LLM</span> for offline batch use; <span class="term" data-definition="The async entrypoint: streams tokens as they are generated. Best for online serving where you want low time-to-first-token.">AsyncLLM</span> for online streaming. Both feed requests into EngineCore.</p></div>
+          </div>
+          <div class="icon-row animate-in">
+            <div class="icon-circle" style="background: var(--color-actor-1)">🧠</div>
+            <div><strong>EngineCore</strong><p>The inner loop — runs schedule → execute → output thousands of times per second. This is where <span class="term" data-definition="Continuous batching: new requests join the active batch mid-flight as soon as a slot becomes free, rather than waiting for the entire batch to finish.">continuous batching</span> happens. Every call to <code>step()</code> is one full GPU cycle.</p></div>
+          </div>
+          <div class="icon-row animate-in">
+            <div class="icon-circle" style="background: var(--color-actor-4)">📅</div>
+            <div><strong>Scheduler</strong><p>Decides which requests get GPU time and how much memory. Manages the <span class="term" data-definition="The pool of fixed-size GPU memory pages used to store KV cache. The scheduler allocates and frees these blocks as requests arrive and complete.">KV block pool</span>. Handles preemption when memory runs low.</p></div>
+          </div>
+          <div class="icon-row animate-in">
+            <div class="icon-circle" style="background: var(--color-actor-5)">🎮</div>
+            <div><strong>GPUModelRunner</strong><p>Actually runs the <span class="term" data-definition="The neural network architecture underlying most modern LLMs. Uses self-attention layers to process token sequences. GPUModelRunner executes these layers on the GPU hardware.">transformer</span> forward pass on the GPU. Takes a batch of tokens and KV cache pointers, returns <span class="term" data-definition="Unnormalised log-probabilities over the vocabulary for the next token. The sampler converts these into actual token selections.">logits</span> for token sampling.</p></div>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">EngineCore.step() — One Full GPU Cycle</h2>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">step</span>(<span class="code-property">self</span>) <span class="code-operator">-></span> <span class="code-function">tuple</span>[<span class="code-function">dict</span>[<span class="code-function">int</span>, EngineCoreOutputs], <span class="code-function">bool</span>]:</span>
+<span class="code-line">    <span class="code-string">"""Schedule, execute, and make output."""</span></span>
+<span class="code-line">    <span class="code-keyword">if not</span> <span class="code-property">self</span>.scheduler.<span class="code-function">has_requests</span>():</span>
+<span class="code-line">        <span class="code-keyword">return</span> {}, <span class="code-keyword">False</span></span>
+<span class="code-line">    scheduler_output <span class="code-operator">=</span> <span class="code-property">self</span>.scheduler.<span class="code-function">schedule</span>()</span>
+<span class="code-line">    future <span class="code-operator">=</span> <span class="code-property">self</span>.model_executor.<span class="code-function">execute_model</span>(scheduler_output, non_block<span class="code-operator">=</span><span class="code-keyword">True</span>)</span>
+<span class="code-line">    grammar_output <span class="code-operator">=</span> <span class="code-property">self</span>.scheduler.<span class="code-function">get_grammar_bitmask</span>(scheduler_output)</span>
+<span class="code-line">    <span class="code-keyword">with</span> (</span>
+<span class="code-line">        <span class="code-property">self</span>.<span class="code-function">log_error_detail</span>(scheduler_output),</span>
+<span class="code-line">        <span class="code-property">self</span>.<span class="code-function">log_iteration_details</span>(scheduler_output),</span>
+<span class="code-line">    ):</span>
+<span class="code-line">        model_output <span class="code-operator">=</span> future.<span class="code-function">result</span>()</span>
+<span class="code-line">        <span class="code-keyword">if</span> model_output <span class="code-keyword">is None</span>:</span>
+<span class="code-line">            model_output <span class="code-operator">=</span> <span class="code-property">self</span>.model_executor.<span class="code-function">sample_tokens</span>(grammar_output)</span>
+<span class="code-line">    <span class="code-property">self</span>.<span class="code-function">_process_aborts_queue</span>()</span>
+<span class="code-line">    engine_core_outputs <span class="code-operator">=</span> <span class="code-property">self</span>.scheduler.<span class="code-function">update_from_output</span>(</span>
+<span class="code-line">        scheduler_output, model_output</span>
+<span class="code-line">    )</span>
+<span class="code-line">    <span class="code-keyword">return</span> engine_core_outputs, scheduler_output.total_num_scheduled_tokens <span class="code-operator">></span> <span class="code-number">0</span></span>
+            </code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>Signature:</strong> Returns a dict mapping request IDs to their outputs, plus a bool indicating whether any work was done.</p>
+              <p class="tl"><strong>Early exit:</strong> If there are no pending requests, return immediately — nothing to do this cycle.</p>
+              <p class="tl"><strong>Schedule:</strong> Ask the Scheduler which requests run this iteration and how many KV blocks they get.</p>
+              <p class="tl"><strong>Execute (non-blocking):</strong> Launch the GPU forward pass asynchronously — don&apos;t wait for it yet. Meanwhile, compute grammar constraints in parallel.</p>
+              <p class="tl"><strong>Wait for GPU:</strong> Collect the model output. If sampling was deferred, do it now using grammar bitmask constraints.</p>
+              <p class="tl"><strong>Cleanup &amp; return:</strong> Process any cancelled requests, update the scheduler with which tokens were generated, and return outputs to the caller.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 4: Quiz -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Interview Prep Quiz</h2>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">🎤</div>
+          <div class="callout-content">
+            <strong class="callout-title">Scenario-Style Questions</strong>
+            <p>These mirror how interviewers actually ask about vLLM — not trivia, but applied reasoning about system design.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module1">
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct — static allocation pre-reserves GPU RAM for the maximum context length per request, even when most tokens go unused. This is the root cause of 60-80% GPU memory waste in naive serving." data-explanation-wrong="Not quite. The core problem is about memory allocation strategy — specifically that GPU RAM is reserved per-request at maximum size regardless of actual usage.">
+            <h3 class="quiz-question">A colleague says: &ldquo;Our GPU is only 20% utilized even under heavy load — we are running one request at a time, each with a 2048-token max context.&rdquo; What is the most likely root cause?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>The model is too large for the GPU and is swapping to CPU memory</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Static KV cache allocation wastes GPU RAM, limiting how many requests can run concurrently</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>The API server bottleneck is on the CPU, not the GPU</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Correct — prefix caching hashes token blocks, so the 500-token system prompt is computed once and the resulting KV blocks are reused across all 1000 requests. This is one of vLLM&apos;s three core innovations." data-explanation-wrong="Not quite. Think about which innovation specifically addresses repeated identical prefixes across requests. The answer involves hashing token blocks to detect reusable computation.">
+            <h3 class="quiz-question">1000 users all send requests with the same 500-token system prompt. Which vLLM innovation most directly reduces redundant GPU compute here?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>PagedAttention — because it stores KV cache in non-contiguous pages</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Continuous batching — because all 1000 requests are processed together</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefix caching — because identical prompt prefixes map to shared KV blocks</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-a" data-explanation-right="Correct — the EngineCore.step() loop always runs: schedule() first to decide what runs, then execute_model() to do the GPU work, then update_from_output() to collect results and advance state." data-explanation-wrong="Not quite. Look at the step() method: the Scheduler is always called first (schedule), then the GPU does work (execute), then outputs are collected. Order matters here.">
+            <h3 class="quiz-question">An interviewer asks: &ldquo;Walk me through what happens inside EngineCore on every single GPU iteration.&rdquo; What is the correct order?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Schedule → Execute model (async) → Collect output → Update scheduler state</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Execute model → Schedule → Update scheduler state → Collect output</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Collect output → Schedule → Execute model → Update scheduler state</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module1')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module1')">Try Again</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</section>

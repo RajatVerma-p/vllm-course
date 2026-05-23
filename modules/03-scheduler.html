@@ -1,0 +1,344 @@
+<section class="module" id="module-3" style="background: var(--color-bg)">
+  <div class="module-content">
+    <header class="module-header animate-in">
+      <span class="module-number">03</span>
+      <h1 class="module-title">The Scheduler &amp; Continuous Batching</h1>
+      <p class="module-subtitle">How vLLM keeps the GPU busy 100% of the time</p>
+    </header>
+
+    <div class="module-body">
+
+      <!-- Screen 1: What interviewers ask + Static vs Continuous Batching -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">What Interviewers Ask About This</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">🎯</div>
+          <div class="callout-content">
+            <strong class="callout-title">High-Frequency Interview Topics</strong>
+            <p>These questions come up in nearly every LLM systems interview. Master this module and you can answer all five.</p>
+          </div>
+        </div>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">Q1</code>
+            <span class="badge-desc">What is <span class="term" data-definition="A scheduling technique where new requests join an already-running batch as slots open up, instead of waiting for the entire batch to finish. Pioneered by Orca (2022) and used by vLLM.">continuous batching</span>? How is it different from <span class="term" data-definition="The original approach: collect N requests, run them all together until every single one finishes, then collect the next batch. Wastes GPU time waiting for the slowest request.">static batching</span>?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q2</code>
+            <span class="badge-desc">What is the difference between <span class="term" data-definition="The initial phase of LLM inference: processing your entire prompt at once, in parallel. Compute-bound and fast — all prompt tokens are processed in one forward pass.">prefill</span> and <span class="term" data-definition="The token-generation phase: producing one output token per forward pass, autoregressively. Memory-bandwidth bound and slower than prefill per token.">decode</span> in an LLM?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q3</code>
+            <span class="badge-desc">How does vLLM&apos;s scheduler decide which requests get GPU time?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q4</code>
+            <span class="badge-desc">What is <span class="term" data-definition="Splitting a long prompt into smaller chunks processed across multiple scheduler iterations. Prevents one huge prefill from blocking all decoding requests.">chunked prefill</span> and why does it matter?</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Q5</code>
+            <span class="badge-desc">What happens when the GPU runs out of <span class="term" data-definition="The memory region storing Key and Value tensors from the attention mechanism. vLLM manages this as fixed-size paged blocks (covered in Module 2).">KV cache</span> memory?</span>
+          </div>
+        </div>
+
+        <h2 class="screen-heading" style="margin-top: 2rem">The Problem with Static Batching</h2>
+
+        <div class="callout callout-warning animate-in">
+          <div class="callout-icon">⚠️</div>
+          <div class="callout-content">
+            <strong class="callout-title">GPU Idle Time is Wasted Money</strong>
+            <p>Static batching can waste 30–50% of GPU capacity just waiting for the slowest request in each batch.</p>
+          </div>
+        </div>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-3)">
+            <div class="pattern-icon" style="background: var(--color-actor-3)">🚌</div>
+            <h4 class="pattern-title">Static Batching (Old Way)</h4>
+            <p class="pattern-desc">Fill a batch → run all requests → wait for the SLOWEST to finish → release all slots → fill next batch. GPU sits idle at the end of every batch.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-2)">
+            <div class="pattern-icon" style="background: var(--color-actor-2)">🚦</div>
+            <h4 class="pattern-title">Continuous Batching (vLLM)</h4>
+            <p class="pattern-desc">Any time a request finishes, a new one joins immediately. The batch is always full. No waiting for stragglers — the GPU never idles.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">⚡</div>
+            <h4 class="pattern-title">The Token Budget</h4>
+            <p class="pattern-desc">Each scheduler <span class="term" data-definition="One round of the scheduler: decide which requests run, allocate KV blocks, build a batch, send it to the GPU. Happens thousands of times per second.">iteration</span> has a max token count it can process. Requests get tokens up to that <span class="term" data-definition="The maximum number of tokens the scheduler is allowed to process in a single iteration, across all requests combined. Controls GPU utilization and latency.">token budget</span> — mixing prefill and decode work in every single pass.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 2: Data Flow Animation + Code Translation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Continuous Batching: Join and Leave Mid-Flight</h2>
+
+        <p class="screen-intro">Watch how requests enter and exit the running batch without resetting the GPU pipeline.</p>
+
+        <div class="flow-animation" data-steps='[{"highlight":"flow3-actor-1","label":"A new request arrives and joins the Waiting Queue."},{"highlight":"flow3-actor-2","label":"The Scheduler checks the token budget and available KV blocks.","packet":true,"from":"flow3-actor-1","to":"flow3-actor-2"},{"highlight":"flow3-actor-3","label":"The Scheduler admits the request into the Running Batch.","packet":true,"from":"flow3-actor-2","to":"flow3-actor-3"},{"highlight":"flow3-actor-4","label":"The GPU executes the batch — prefill and decode requests run together.","packet":true,"from":"flow3-actor-3","to":"flow3-actor-4"},{"highlight":"flow3-actor-5","label":"A finished request delivers its output. Its slot is immediately freed.","packet":true,"from":"flow3-actor-4","to":"flow3-actor-5"},{"highlight":"flow3-actor-1","label":"The freed slot triggers immediate admission of the next waiting request — no batch reset needed.","packet":true,"from":"flow3-actor-5","to":"flow3-actor-1"}]'>
+          <div class="flow-actors">
+            <div class="flow-actor" id="flow3-actor-1"><div class="flow-actor-icon">⏳</div><span>Waiting Queue</span></div>
+            <div class="flow-actor" id="flow3-actor-2"><div class="flow-actor-icon">🧠</div><span>Scheduler</span></div>
+            <div class="flow-actor" id="flow3-actor-3"><div class="flow-actor-icon">📦</div><span>Running Batch</span></div>
+            <div class="flow-actor" id="flow3-actor-4"><div class="flow-actor-icon">🖥️</div><span>GPU</span></div>
+            <div class="flow-actor" id="flow3-actor-5"><div class="flow-actor-icon">✅</div><span>Output</span></div>
+          </div>
+          <div class="flow-packet" id="flow-packet-3"></div>
+          <div class="flow-step-label" id="flow-label-3">Click "Next Step" to begin</div>
+          <div class="flow-controls">
+            <button class="btn flow-next-btn">Next Step</button>
+            <button class="btn flow-reset-btn">Restart</button>
+            <span class="flow-progress"></span>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">The schedule() Method: Token Budget &amp; Request Lists</h3>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code><span class="code-line"><span class="kw">def</span> <span class="fn">schedule</span>(<span class="kw">self</span>) <span class="op">-&gt;</span> SchedulerOutput:</span>
+<span class="code-line">    <span class="comment"># NOTE(woosuk) on the scheduling algorithm:</span></span>
+<span class="code-line">    <span class="comment"># There's no "decoding phase" nor "prefill phase" in the scheduler.</span></span>
+<span class="code-line">    <span class="comment"># Each request just has the num_computed_tokens and</span></span>
+<span class="code-line">    <span class="comment"># num_tokens_with_spec. num_tokens_with_spec =</span></span>
+<span class="code-line">    <span class="comment"># len(prompt_token_ids) + len(output_token_ids) + len(spec_token_ids).</span></span>
+<span class="code-line">    <span class="comment"># At each step, the scheduler tries to assign tokens to the requests</span></span>
+<span class="code-line">    <span class="comment"># so that each request's num_computed_tokens can catch up its</span></span>
+<span class="code-line">    <span class="comment"># num_tokens_with_spec. This is general enough to cover</span></span>
+<span class="code-line">    <span class="comment"># chunked prefills, prefix caching, speculative decoding,</span></span>
+<span class="code-line">    <span class="comment"># and the "jump decoding" optimization in the future.</span></span>
+<span class="code-line"></span>
+<span class="code-line">    scheduled_new_reqs: <span class="kw">list</span>[Request] <span class="op">=</span> []</span>
+<span class="code-line">    scheduled_resumed_reqs: <span class="kw">list</span>[Request] <span class="op">=</span> []</span>
+<span class="code-line">    scheduled_running_reqs: <span class="kw">list</span>[Request] <span class="op">=</span> []</span>
+<span class="code-line">    preempted_reqs: <span class="kw">list</span>[Request] <span class="op">=</span> []</span>
+<span class="code-line"></span>
+<span class="code-line">    req_to_new_blocks: <span class="kw">dict</span>[<span class="str">str</span>, KVCacheBlocks] <span class="op">=</span> {}</span>
+<span class="code-line">    num_scheduled_tokens: <span class="kw">dict</span>[<span class="str">str</span>, <span class="kw">int</span>] <span class="op">=</span> {}</span>
+<span class="code-line">    token_budget <span class="op">=</span> <span class="kw">self</span>.max_num_scheduled_tokens</span></code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>No prefill/decode phases</strong> — every request is just "tokens computed so far" vs "tokens that need computing." The scheduler just tries to close that gap.</p>
+              <p class="tl"><strong>Three request buckets:</strong> brand-new requests, preempted requests coming back, and already-running requests. All three compete for the same token budget each iteration.</p>
+              <p class="tl"><strong>token_budget</strong> is the hard cap on total tokens this iteration can process. When it hits zero, scheduling stops — regardless of how many requests are waiting.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: Prefill vs Decode + Chunked Prefill translation -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Prefill vs. Decode — Two Very Different Operations</h2>
+
+        <div class="badge-list animate-in">
+          <div class="badge-item">
+            <code class="badge-code">Prefill</code>
+            <span class="badge-desc">Processes ALL prompt tokens <strong>in parallel</strong> in one pass. Compute-bound, high GPU utilization, happens exactly once per request.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">Decode</code>
+            <span class="badge-desc">Generates <strong>one token per forward pass</strong>, autoregressively. Memory-bandwidth bound, lower utilization per step — happens for every output token.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">The Problem</code>
+            <span class="badge-desc">A single long prompt creates a huge prefill job that can <strong>starve all decode requests</strong> — blocking every other user for hundreds of milliseconds.</span>
+          </div>
+          <div class="badge-item">
+            <code class="badge-code">The Fix</code>
+            <span class="badge-desc">Chunked prefill: split a long prefill across <strong>multiple iterations</strong> using a token threshold. Decode requests get GPU time while the prefill progresses incrementally.</span>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">How Chunked Prefill is Enforced in Code</h3>
+
+        <div class="translation-block animate-in">
+          <div class="translation-code">
+            <span class="translation-label">CODE</span>
+            <pre><code><span class="code-line">    <span class="comment"># First, schedule the RUNNING requests.</span></span>
+<span class="code-line">    req_index <span class="op">=</span> <span class="num">0</span></span>
+<span class="code-line">    <span class="kw">while</span> req_index <span class="op">&lt;</span> <span class="kw">len</span>(<span class="kw">self</span>.running) <span class="kw">and</span> token_budget <span class="op">&gt;</span> <span class="num">0</span>:</span>
+<span class="code-line">        request <span class="op">=</span> <span class="kw">self</span>.running[req_index]</span>
+<span class="code-line">        num_new_tokens <span class="op">=</span> (</span>
+<span class="code-line">            request.num_tokens_with_spec</span>
+<span class="code-line">            <span class="op">+</span> request.num_output_placeholders</span>
+<span class="code-line">            <span class="op">-</span> request.num_computed_tokens</span>
+<span class="code-line">        )</span>
+<span class="code-line">        <span class="kw">if</span> <span class="num">0</span> <span class="op">&lt;</span> <span class="kw">self</span>.scheduler_config.long_prefill_token_threshold <span class="op">&lt;</span> num_new_tokens:</span>
+<span class="code-line">            num_new_tokens <span class="op">=</span> <span class="kw">self</span>.scheduler_config.long_prefill_token_threshold</span>
+<span class="code-line">        num_new_tokens <span class="op">=</span> <span class="kw">min</span>(num_new_tokens, token_budget)</span></code></pre>
+          </div>
+          <div class="translation-english">
+            <span class="translation-label">PLAIN ENGLISH</span>
+            <div class="translation-lines">
+              <p class="tl"><strong>num_new_tokens</strong> = how many tokens this request still needs computed this iteration (gap between "done so far" and "total needed").</p>
+              <p class="tl"><strong>long_prefill_token_threshold</strong> is a config limit — if this request has more tokens than that threshold, we cap it. This IS chunked prefill: deliberately stopping mid-prompt.</p>
+              <p class="tl"><strong>Final min()</strong> ensures we never exceed the global token budget. Both limits apply — whichever is smaller wins.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout callout-accent animate-in">
+          <div class="callout-icon">💡</div>
+          <div class="callout-content">
+            <strong class="callout-title">Interview Answer Frame</strong>
+            <p>Chunked prefill solves the "head-of-line blocking" problem in LLM serving. Without it, a 32K-token prompt would monopolize the GPU for hundreds of milliseconds, spiking latency for every other user.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 4: Preemption + Group Chat -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">When Memory Runs Out — Preemption</h2>
+
+        <p class="screen-intro">The scheduler must handle a hard constraint: KV cache blocks are finite. When they run out, something has to give.</p>
+
+        <div class="pattern-cards stagger-children">
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-1)">
+            <div class="pattern-icon" style="background: var(--color-actor-1)">🔄</div>
+            <h4 class="pattern-title">Preemption</h4>
+            <p class="pattern-desc"><span class="term" data-definition="Temporarily removing a running request from the GPU to free its KV cache blocks. The request is put back in the waiting queue and will resume later.">Preemption</span>: evict a running request, save its state, free its blocks. It returns to the waiting queue and resumes when memory is available.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-4)">
+            <div class="pattern-icon" style="background: var(--color-actor-4)">🔁</div>
+            <h4 class="pattern-title">Recomputation</h4>
+            <p class="pattern-desc"><span class="term" data-definition="When a preempted request resumes, its KV cache was discarded to free memory. vLLM recomputes it by re-running the prompt through the model.">Recomputation</span>: when a preempted request resumes, its KV cache is gone. vLLM reruns the prompt to rebuild it — a cost paid once per eviction.</p>
+          </div>
+          <div class="pattern-card animate-in" style="border-top: 3px solid var(--color-actor-5)">
+            <div class="pattern-icon" style="background: var(--color-actor-5)">🧩</div>
+            <h4 class="pattern-title">Chunked Admission</h4>
+            <p class="pattern-desc">Don&apos;t admit new requests until existing ones free space. Use chunked prefill to control how fast new requests consume KV blocks.</p>
+          </div>
+        </div>
+
+        <h3 class="screen-subheading" style="margin-top: 2rem">Live: Scheduler Negotiates Memory Pressure</h3>
+
+        <div class="chat-window" id="chat-module3">
+          <div class="chat-messages">
+            <div class="chat-message" data-msg="0" data-sender="scheduler" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">S</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Scheduler</span>
+                <p>New request RQ-21 just arrived. Requesting KV blocks for a 4096-token prompt. KVCacheManager, how many free blocks do we have?</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="1" data-sender="kvcache" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-3)">K</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-3)">KVCacheManager</span>
+                <p>Only 12 free blocks remaining. RQ-21 needs 64 blocks at current block size. We are out of memory.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="2" data-sender="scheduler" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">S</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Scheduler</span>
+                <p>Initiating preemption. RunningBatch, which request has the lowest priority? I need to evict it.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="3" data-sender="batch" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-4)">B</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-4)">RunningBatch</span>
+                <p>RQ-07 is the lowest priority and has been running longest. Preempting now. Its KV blocks are being released.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="4" data-sender="kvcache" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-3)">K</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-3)">KVCacheManager</span>
+                <p>RQ-07 freed 52 blocks. Total free blocks: 64. Ready to allocate for RQ-21.</p>
+              </div>
+            </div>
+            <div class="chat-message" data-msg="5" data-sender="scheduler" style="display:none">
+              <div class="chat-avatar" style="background: var(--color-actor-2)">S</div>
+              <div class="chat-bubble">
+                <span class="chat-sender" style="color: var(--color-actor-2)">Scheduler</span>
+                <p>RQ-07 goes back to the waiting queue — flagged for recomputation on resume. RQ-21 is now admitted to the running batch. Next iteration proceeds.</p>
+              </div>
+            </div>
+          </div>
+          <div class="chat-typing" style="display:none">
+            <div class="chat-avatar" id="chat-module3-typing-avatar">?</div>
+            <div class="chat-typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></div>
+          </div>
+          <div class="chat-controls">
+            <button class="btn chat-next-btn">Next Message</button>
+            <button class="btn chat-all-btn">Play All</button>
+            <button class="btn chat-reset-btn">Replay</button>
+            <span class="chat-progress"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 5: Quiz -->
+      <section class="screen animate-in">
+        <h2 class="screen-heading">Interview Prep Quiz</h2>
+
+        <div class="callout callout-info animate-in">
+          <div class="callout-icon">📋</div>
+          <div class="callout-content">
+            <strong class="callout-title">Simulate the Interview</strong>
+            <p>These are real questions asked at companies like Databricks, Anyscale, and NVIDIA for ML infrastructure roles.</p>
+          </div>
+        </div>
+
+        <div class="quiz-container" id="quiz-module3">
+
+          <div class="quiz-question-block" data-correct="option-b" data-explanation-right="Correct. The key difference is WHEN new requests join. In continuous batching, finished slots are filled immediately without waiting for the whole batch to complete — maximizing GPU utilization." data-explanation-wrong="Think about what happens when one request in the batch finishes early. In static batching, you wait. In continuous batching, you do not.">
+            <h3 class="quiz-question">A user asks: &ldquo;Why is continuous batching faster than static batching?&rdquo; Which answer is most accurate?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It uses a larger batch size, so more requests are processed simultaneously.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>New requests join the running batch as soon as a slot frees — no waiting for the slowest request to finish.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It skips the prefill phase and only does decode, which is faster.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It uses a larger model with more parameters, increasing throughput.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-c" data-explanation-right="Exactly right. Prefill is parallel (all prompt tokens at once) and compute-bound. Decode is sequential (one token per pass) and memory-bandwidth bound. They have very different GPU utilization profiles." data-explanation-wrong="Consider what happens during each phase at the hardware level. Prefill processes all tokens in one shot; decode produces one token per forward pass.">
+            <h3 class="quiz-question">What is the key hardware difference between the prefill and decode phases?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill uses the CPU; decode uses the GPU.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill generates tokens; decode processes the prompt.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Prefill is compute-bound (processes all tokens in parallel); decode is memory-bandwidth bound (one token per pass).</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>They are identical — both process one token at a time on the GPU.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-a" data-explanation-right="Yes. Without chunked prefill, a single huge prompt monopolizes the GPU for the entire prefill duration, spiking Time-to-First-Token for all other requests. Chunking interleaves prefill progress with decode steps." data-explanation-wrong="Think about what happens to users already generating tokens when a new user with a 100K-token prompt shows up.">
+            <h3 class="quiz-question">Why does chunked prefill improve tail latency for decode requests?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It prevents a long prefill from blocking decode requests for hundreds of milliseconds by splitting it across multiple iterations.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It reduces KV cache memory usage by compressing prompt tokens.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It makes prefill faster by using speculative decoding.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>It removes the need for the scheduler to track token budgets.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <div class="quiz-question-block" data-correct="option-d" data-explanation-right="Correct. When blocks run out, the scheduler preempts (evicts) a running request, freeing its KV blocks. The evicted request returns to the waiting queue and will recompute its KV cache when it resumes." data-explanation-wrong="The scheduler cannot simply grow KV memory at runtime. Think about what it can control: which requests are currently running.">
+            <h3 class="quiz-question">The KV cache is completely full and a new high-priority request arrives. What does the vLLM scheduler do?</h3>
+            <div class="quiz-options">
+              <button class="quiz-option" data-value="option-a" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Allocates additional GPU memory from the OS to expand the cache.</span></button>
+              <button class="quiz-option" data-value="option-b" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Drops the new request immediately and returns an error.</span></button>
+              <button class="quiz-option" data-value="option-c" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Pauses all requests until the cache is manually cleared.</span></button>
+              <button class="quiz-option" data-value="option-d" onclick="selectOption(this)"><div class="quiz-option-radio"></div><span>Preempts a lower-priority running request, returns it to the waiting queue, and uses its freed blocks for the new request.</span></button>
+            </div>
+            <div class="quiz-feedback"></div>
+          </div>
+
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module3')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module3')">Try Again</button>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</section>
